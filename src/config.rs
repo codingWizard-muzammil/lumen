@@ -20,6 +20,12 @@ pub struct Config {
     pub fill: bool,
     /// Pause while the laptop runs on battery, resume when plugged in.
     pub pause_on_battery: bool,
+    /// Pause while a maximized or fullscreen window or the lock screen hides
+    /// the wallpaper. Needs the Lumen helper GNOME Shell extension.
+    pub pause_when_hidden: bool,
+    /// Apps that don't count as hiding the wallpaper, such as a transparent
+    /// terminal: the video keeps playing behind them.
+    pub play_behind: Vec<String>,
 }
 
 impl Default for Config {
@@ -30,6 +36,8 @@ impl Default for Config {
             volume: 50,
             fill: true,
             pause_on_battery: true,
+            pause_when_hidden: true,
+            play_behind: Vec::new(),
         }
     }
 }
@@ -67,6 +75,12 @@ impl Config {
             ),
             None => "# video = \"/path/to/video.mp4\"".into(),
         };
+        let play_behind = self
+            .play_behind
+            .iter()
+            .map(|app| toml_string(app))
+            .collect::<Vec<_>>()
+            .join(", ");
         let text = format!(
             "# Lumen settings. After editing, run `lumen reload` to apply them.\n\
              \n\
@@ -87,8 +101,19 @@ impl Config {
              \n\
              # Pause while the laptop runs on battery and resume when it is plugged in.\n\
              # `lumen set battery on` / `lumen set battery off`\n\
-             pause_on_battery = {}\n",
-            self.sound, self.volume, self.fill, self.pause_on_battery
+             pause_on_battery = {}\n\
+             \n\
+             # Pause while a maximized or fullscreen window, or the lock screen, hides the\n\
+             # wallpaper. Needs the Lumen helper GNOME Shell extension (see the README).\n\
+             # `lumen set hidden on` / `lumen set hidden off`\n\
+             pause_when_hidden = {}\n\
+             \n\
+             # Apps the video keeps playing behind, even maximized, such as a transparent\n\
+             # terminal. Use the names `lumen status` shows, or their last part:\n\
+             # \"terminal\" matches org.gnome.Terminal.\n\
+             # `lumen set play-behind terminal code` (no names: empty the list)\n\
+             play_behind = [{play_behind}]\n",
+            self.sound, self.volume, self.fill, self.pause_on_battery, self.pause_when_hidden
         );
 
         // Write to a temp file and rename, so a crash never leaves half a file.
@@ -127,10 +152,13 @@ mod tests {
             volume: 70,
             fill: false,
             pause_on_battery: false,
+            pause_when_hidden: false,
+            play_behind: vec!["terminal".into(), "say \"hi\"".into()],
         };
         let video = toml_string(cfg.video.as_ref().unwrap().to_str().unwrap());
         let text = format!(
-            "video = {video}\nsound = true\nvolume = 70\nfill = false\npause_on_battery = false\n"
+            "video = {video}\nsound = true\nvolume = 70\nfill = false\npause_on_battery = false\n\
+             pause_when_hidden = false\nplay_behind = [\"terminal\", \"say \\\"hi\\\"\"]\n"
         );
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
     }

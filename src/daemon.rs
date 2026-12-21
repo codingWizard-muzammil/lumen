@@ -3,6 +3,9 @@
 //! Main thread: waits on mpv events (startup report, still frame capture).
 //! Socket thread: answers `lumen pause/resume/status/reload/stop`.
 //! Power thread: pauses on battery and resumes on mains, if that is turned on.
+//! The Lumen helper extension reports over the socket which maximized or
+//! fullscreen windows cover the wallpaper, and when the screen locks
+//! (see `cover.rs`).
 
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -14,6 +17,7 @@ use libmpv2::Mpv;
 use libmpv2::events::Event;
 
 use crate::config::Config;
+use crate::cover::{self, Cover};
 use crate::{background, ipc, player, power, window};
 
 /// How long to play before grabbing the still frame (skips fade-in from black).
@@ -28,35 +32,62 @@ struct Shared {
     state: Mutex<PlayState>,
 }
 
-/// Why the video is paused. The user's pause and the battery pause are kept
-/// apart, so plugging the charger in never resumes a video the user paused.
+/// Why the video is paused. The user's pause and the automatic pauses are
+/// kept apart, so plugging the charger in never resumes a video the user paused.
 #[derive(Default)]
 struct PlayState {
     /// `lumen pause`.
     user_paused: bool,
-    /// Paused because the laptop went on battery. `lumen resume` clears it
-    /// until the next time the charger is unplugged.
-    battery_paused: bool,
+    /// Rule: `pause_on_battery` is on and we are on battery.
+    battery: AutoPause,
     /// Last known power source.
     on_battery: bool,
-    /// `pause_on_battery` is on and we are on battery. Battery pauses start
-    /// when this turns true and end when it turns false.
-    battery_rule: bool,
-    /// The loaded video has played for a moment. Until then a battery pause
-    /// waits, so the wallpaper never freezes on a fade-in from black.
+    /// Rule: `pause_when_hidden` is on and the wallpaper is hidden.
+    hidden: AutoPause,
+    /// What the helper extension last said covers the wallpaper.
+    cover: Cover,
+    /// `cover` hides the wallpaper, apart from apps in `play_behind`.
+    wallpaper_hidden: bool,
+    /// The loaded video has played for a moment. Until then an automatic
+    /// pause waits, so the wallpaper never freezes on a fade-in from black.
     settled: bool,
+}
+
+/// A pause that follows a rule, such as "on battery and the setting is on".
+/// It starts when the rule turns true and ends when it turns false.
+/// `lumen resume` ends it early, until the rule next turns true.
+#[derive(Default)]
+struct AutoPause {
+    rule: bool,
+    paused: bool,
+}
+
+impl AutoPause {
+    /// Start or end the pause if the rule changed. Returns whether it did.
+    fn set_rule(&mut self, rule: bool) -> bool {
+        if rule == self.rule {
+            return false;
+        }
+        self.rule = rule;
+        self.paused = rule;
+        true
+    }
 }
 
 impl PlayState {
     fn paused(&self) -> bool {
-        self.user_paused || (self.battery_paused && self.settled)
+        self.user_paused || ((self.battery.paused || self.hidden.paused) && self.settled)
     }
 
     fn describe(&self) -> &'static str {
-        match (self.paused(), self.user_paused) {
-            (false, _) => "playing",
-            (true, true) => "paused",
-            (true, false) => "paused (on battery)",
+        if !self.paused() {
+            "playing"
+        } else if self.user_paused {
+            "paused"
+        } else if self.battery.paused {
+            "paused (on battery)"
+        } else {
+            "paused (wallpaper hidden)"
         }
     }
 }
@@ -189,8 +220,10 @@ fn handle(request: &str, shared: &Shared) -> Result<String> {
         let mut state = shared.state.lock().unwrap();
         state.user_paused = paused;
         if !paused {
-            // An explicit resume plays on battery too, until the next unplug.
-            state.battery_paused = false;
+            // An explicit resume plays on battery or behind windows too, until
+            // the next unplug or the next time the wallpaper gets hidden.
+            state.battery.paused = false;
+            state.hidden.paused = false;
         }
         apply(shared, &state)?;
         Ok(state.describe().into())
@@ -205,7 +238,14 @@ fn handle(request: &str, shared: &Shared) -> Result<String> {
         }
         "reload" => reload(shared),
         "stop" => Ok("stopped".into()),
-        other => bail!("unknown request: {other}"),
+        other => match Cover::parse(other) {
+            // From the helper extension.
+            Some(cover) => {
+                set_cover(shared, Some(cover?));
+                Ok(shared.state.lock().unwrap().describe().into())
+            }
+            None => bail!("unknown request: {other}"),
+        },
     }
 }
 
@@ -214,7 +254,23 @@ fn status(shared: &Shared) -> String {
         .mpv
         .get_property("path")
         .unwrap_or_else(|_| "(loading)".into());
-    format!("{} {path}", shared.state.lock().unwrap().describe())
+    let play_behind = shared.config.lock().unwrap().play_behind.clone();
+    let state = shared.state.lock().unwrap();
+    let mut status = format!("{} {path}", state.describe());
+    // Show the app names, so the user knows what to put in `play_behind`.
+    let apps: Vec<String> = state
+        .cover
+        .apps()
+        .into_iter()
+        .map(|app| match cover::plays_behind(app, &play_behind) {
+            true => format!("{app} (plays behind)"),
+            false => app.to_owned(),
+        })
+        .collect();
+    if !apps.is_empty() {
+        status += &format!("\nmaximized: {}", apps.join(", "));
+    }
+    status
 }
 
 /// Make mpv match `state`.
@@ -248,13 +304,36 @@ fn set_power(shared: &Shared, on_battery: bool) {
         );
     }
     state.on_battery = on_battery;
-    let rule = enabled && on_battery;
-    if rule == state.battery_rule {
-        return;
+    if state.battery.set_rule(enabled && on_battery)
+        && let Err(e) = apply(shared, &state)
+    {
+        eprintln!("lumen: {e:#}");
     }
-    state.battery_rule = rule;
-    state.battery_paused = rule;
-    if let Err(e) = apply(shared, &state) {
+}
+
+/// Record what covers the wallpaper (`None`: keep the last report), and start
+/// or end the hidden pause if the rule (`pause_when_hidden` and hidden by an
+/// app not in `play_behind`) changed.
+fn set_cover(shared: &Shared, cover: Option<Cover>) {
+    let (enabled, play_behind) = {
+        let config = shared.config.lock().unwrap();
+        (config.pause_when_hidden, config.play_behind.clone())
+    };
+    let mut state = shared.state.lock().unwrap();
+    if let Some(cover) = cover {
+        state.cover = cover;
+    }
+    let hidden = state.cover.hides(&play_behind);
+    if state.wallpaper_hidden != hidden {
+        eprintln!(
+            "lumen: wallpaper {}",
+            if hidden { "hidden" } else { "shown" }
+        );
+    }
+    state.wallpaper_hidden = hidden;
+    if state.hidden.set_rule(enabled && hidden)
+        && let Err(e) = apply(shared, &state)
+    {
         eprintln!("lumen: {e:#}");
     }
 }
@@ -267,6 +346,7 @@ fn reload(shared: &Shared) -> Result<String> {
     let old = std::mem::replace(&mut *shared.config.lock().unwrap(), new.clone());
     let on_battery = shared.state.lock().unwrap().on_battery;
     set_power(shared, on_battery);
+    set_cover(shared, None);
 
     let current: String = shared.mpv.get_property("path").unwrap_or_default();
     if Path::new(&current) != video {
@@ -312,5 +392,59 @@ fn set_overview(frame: &Path, fill: bool) {
     match background::apply(frame, fill) {
         Ok(()) => eprintln!("lumen: overview wallpaper set to {}", frame.display()),
         Err(e) => eprintln!("lumen: could not set overview wallpaper: {e:#}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settled() -> PlayState {
+        PlayState {
+            settled: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn hidden_pause_follows_the_rule() {
+        let mut state = settled();
+        assert!(state.hidden.set_rule(true));
+        assert!(state.paused());
+        assert_eq!(state.describe(), "paused (wallpaper hidden)");
+        assert!(!state.hidden.set_rule(true)); // no change, no new pause
+        assert!(state.hidden.set_rule(false));
+        assert!(!state.paused());
+    }
+
+    #[test]
+    fn resume_lasts_until_the_rule_turns_true_again() {
+        let mut state = settled();
+        state.hidden.set_rule(true);
+        state.hidden.paused = false; // `lumen resume`
+        assert!(!state.hidden.set_rule(true));
+        assert!(!state.paused());
+        state.hidden.set_rule(false);
+        state.hidden.set_rule(true);
+        assert!(state.paused());
+    }
+
+    #[test]
+    fn automatic_pauses_wait_until_settled() {
+        let mut state = PlayState::default();
+        state.hidden.set_rule(true);
+        state.battery.set_rule(true);
+        assert!(!state.paused());
+        state.user_paused = true;
+        assert!(state.paused()); // the user's pause never waits
+    }
+
+    #[test]
+    fn showing_the_wallpaper_keeps_the_user_pause() {
+        let mut state = settled();
+        state.user_paused = true;
+        state.hidden.set_rule(true);
+        state.hidden.set_rule(false);
+        assert_eq!(state.describe(), "paused");
     }
 }

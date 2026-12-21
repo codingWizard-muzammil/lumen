@@ -34,10 +34,11 @@ used 15–17 % and the laptop drew 13.2–13.6 W.
   wallpaper 30 times a second costs GNOME Shell about 35 % of a core. That is
   the same for any video wallpaper. The only way to avoid it is to pause the
   video.
-- **Hidamari can pause when a window is maximized; Lumen can't yet.** With that
-  setting on, Hidamari costs almost nothing while you work in a maximized
-  window. It was turned off for these measurements so that both apps were
-  playing the whole time. See the [roadmap](docs/ROADMAP.md).
+- **Both can pause when a window is maximized.** With that setting on, a
+  video wallpaper costs almost nothing while you work in a maximized window.
+  It was turned off for these measurements so that both apps were playing the
+  whole time. Lumen needs a small helper extension for it (see
+  [Pause when hidden](#pause-when-hidden)).
 
 ### Test setup
 
@@ -115,6 +116,8 @@ Change any setting with `lumen set`. It is saved and applied straight away:
 lumen set                     # show all settings
 lumen set video ~/Videos/rain.mp4
 lumen set battery off         # on: pause while on battery
+lumen set hidden off          # on: pause behind maximized windows (needs the helper extension)
+lumen set play-behind terminal  # apps that don't pause it, such as a transparent terminal
 lumen set sound on            # off skips the audio track, which saves CPU
 lumen set volume 70           # 0–100, used when sound is on
 lumen set fill off            # on: crop to fill the screen, off: whole video
@@ -128,6 +131,8 @@ sound = false   # off skips the audio track entirely, which saves CPU
 volume = 50     # 0–100, used when sound is on
 fill = true     # true = crop to fill the screen, false = whole video with black bars
 pause_on_battery = true   # pause when the charger is unplugged, resume when plugged in
+pause_when_hidden = true  # pause behind maximized or fullscreen windows and the lock screen
+play_behind = ["terminal"]  # apps the video keeps playing behind
 ```
 
 Run `lumen reload` after editing. Settings apply without restarting the video.
@@ -143,6 +148,56 @@ straight away.
 - A video you paused yourself with `lumen pause` stays paused when you plug in.
 - `lumen resume` on battery plays the video until the next time you unplug.
 - `lumen status` says `paused (on battery)` when the battery is the reason.
+
+### Pause when hidden
+
+On by default, but it only works with the Lumen helper GNOME Shell extension
+installed. Lumen pauses the video when you can't see it, and resumes when
+you can:
+
+- a maximized or fullscreen window covers the screen (on every monitor, if
+  you have more than one), on the current workspace
+- the screen is locked
+
+Lumen can't see Wayland windows by itself, so the extension watches them from
+inside GNOME Shell and tells Lumen when the wallpaper is hidden or shown. It
+only reports: the video still plays in Lumen, so a problem in Lumen can't take
+GNOME Shell down. Install it once:
+
+```sh
+cp -r extension/lumen@lumen-wallpaper ~/.local/share/gnome-shell/extensions/
+# Log out and back in, so GNOME Shell finds the new extension. Then:
+gnome-extensions enable lumen@lumen-wallpaper
+```
+
+It works with GNOME 45 and newer. Turn the pause off or on with
+`lumen set hidden off` and `lumen set hidden on`.
+
+Some apps don't really hide the wallpaper, such as a transparent terminal.
+List them in `play_behind`, and the video keeps playing behind them:
+
+```sh
+lumen set play-behind terminal code   # replaces the list
+lumen set play-behind                 # empties it
+```
+
+`lumen status` shows the apps that are maximized right now, with the names to
+use. You can write a whole name, such as `org.gnome.Terminal`, or its last
+part, `terminal`. Case doesn't matter. A listed app only stops counting by
+itself: if Chrome is maximized behind your transparent terminal, the
+wallpaper is still hidden, and the video pauses.
+
+```
+$ lumen status
+playing /home/you/Videos/rain.mp4
+maximized: org.gnome.Terminal (plays behind)
+```
+
+- A video you paused yourself with `lumen pause` stays paused when you
+  un-maximize the window.
+- `lumen resume` plays the video behind the window until the next time the
+  wallpaper gets hidden.
+- `lumen status` says `paused (wallpaper hidden)` when that is the reason.
 
 ### Tips for low resource use
 
@@ -167,5 +222,11 @@ straight away.
   whether a charger is online. Batteries in mice and keyboards are ignored.
   After a video loads it plays for about a second before a battery pause, so
   it never freezes on a fade-in from black.
+- **Hidden:** the helper extension watches windows inside GNOME Shell. When
+  the maximized and fullscreen windows change, it sends their apps to Lumen's
+  socket (`covered 1 0:google-chrome`), and `hidden` when the screen locks.
+  Lumen pauses if every monitor has such a window from an app that isn't in
+  `play_behind`. When Lumen starts, the extension sees its socket appear and
+  sends the current state.
 - **Control:** the `lumen` commands talk to the running wallpaper over a Unix
   socket at `$XDG_RUNTIME_DIR/lumen.sock`

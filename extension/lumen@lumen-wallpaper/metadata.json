@@ -1,0 +1,8 @@
+{
+  "uuid": "lumen@lumen-wallpaper",
+  "name": "Lumen helper",
+  "description": "Tells the Lumen video wallpaper when it is hidden behind a maximized or fullscreen window, or by the lock screen, so it can pause.",
+  "shell-version": ["45", "46", "47", "48", "49"],
+  "session-modes": ["user", "unlock-dialog"],
+  "version": 1
+}

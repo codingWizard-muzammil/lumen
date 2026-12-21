@@ -1,5 +1,6 @@
 mod background;
 mod config;
+mod cover;
 mod daemon;
 mod ipc;
 mod paths;
@@ -64,6 +65,12 @@ enum Setting {
     Video { path: PathBuf },
     /// Pause while the laptop runs on battery
     Battery { switch: Switch },
+    /// Pause while a maximized or fullscreen window or the lock screen hides
+    /// the wallpaper (needs the helper extension)
+    Hidden { switch: Switch },
+    /// Apps the video keeps playing behind, such as a transparent terminal
+    /// (`lumen status` shows the names; give none to empty the list)
+    PlayBehind { apps: Vec<String> },
     /// Play the video's sound (off skips the audio track, which saves CPU)
     Sound { switch: Switch },
     /// Volume from 0 to 100, used when sound is on
@@ -164,6 +171,14 @@ fn set(setting: Setting) -> Result<()> {
             config.pause_on_battery = switch.on();
             format!("battery: {}", on_off(switch.on()))
         }
+        Setting::Hidden { switch } => {
+            config.pause_when_hidden = switch.on();
+            format!("hidden: {}", on_off(switch.on()))
+        }
+        Setting::PlayBehind { apps } => {
+            config.play_behind = apps;
+            format!("play-behind: {}", app_list(&config.play_behind))
+        }
         Setting::Sound { switch } => {
             config.sound = switch.on();
             format!("sound: {}", on_off(switch.on()))
@@ -193,11 +208,21 @@ fn show_settings(config: &Config) {
         .video
         .as_deref()
         .map_or("(none)".into(), |v| v.display().to_string());
-    println!("video:   {video}");
-    println!("battery: {}", on_off(config.pause_on_battery));
-    println!("sound:   {}", on_off(config.sound));
-    println!("volume:  {}", config.volume);
-    println!("fill:    {}", on_off(config.fill));
+    println!("video:       {video}");
+    println!("battery:     {}", on_off(config.pause_on_battery));
+    println!("hidden:      {}", on_off(config.pause_when_hidden));
+    println!("play-behind: {}", app_list(&config.play_behind));
+    println!("sound:       {}", on_off(config.sound));
+    println!("volume:      {}", config.volume);
+    println!("fill:        {}", on_off(config.fill));
+}
+
+fn app_list(apps: &[String]) -> String {
+    if apps.is_empty() {
+        "(none)".into()
+    } else {
+        apps.join(", ")
+    }
 }
 
 fn send(request: &str) -> Result<()> {

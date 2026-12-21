@@ -22,29 +22,40 @@ There is no CI. Keep `cargo clippy` free of warnings.
 | File | What it does |
 | --- | --- |
 | `main.rs` | clap CLI. `start` spawns `lumen daemon` detached (setsid, log to `~/.cache/lumen/lumen.log`) and waits for the socket. Every other command sends one IPC request. `set <setting> <value>` saves the setting, then sends `reload`. `set` with no setting prints all settings. `set video` starts the daemon if it isn't running. |
-| `daemon.rs` | The long-running process. The **main thread** loops on mpv events (startup log, still-frame capture, "settling"). The **socket thread** answers requests (`status pause resume toggle reload stop`). The **power thread** polls the power source every 3 s. Shared state is `Shared { mpv, config: Mutex<Config>, state: Mutex<PlayState> }`. |
-| `config.rs` | `~/.config/lumen/config.toml`: `video`, `sound`, `volume`, `fill`, `pause_on_battery`. It uses `serde(default, deny_unknown_fields)`, so a missing key falls back to its default. `save()` writes the whole file from a hand-written template that keeps the comments. **A new setting must be added in four places: the struct, `Default`, the `save()` template and the test.** |
+| `daemon.rs` | The long-running process. The **main thread** loops on mpv events (startup log, still-frame capture, "settling"). The **socket thread** answers requests (`status pause resume toggle reload stop`, plus the extension's reports, see `cover.rs`). The **power thread** polls the power source every 3 s. Shared state is `Shared { mpv, config: Mutex<Config>, state: Mutex<PlayState> }`. |
+| `config.rs` | `~/.config/lumen/config.toml`: `video`, `sound`, `volume`, `fill`, `pause_on_battery`, `pause_when_hidden`, `play_behind`. It uses `serde(default, deny_unknown_fields)`, so a missing key falls back to its default. `save()` writes the whole file from a hand-written template that keeps the comments. **A new setting must be added in four places: the struct, `Default`, the `save()` template and the test.** |
 | `player.rs` | Creates mpv (hwdec, loop, no UI, small cache). `apply_config` sets the properties that can change while playing (`aid`, `volume`, `panscan`). |
 | `window.rs` | x11rb: a fullscreen `_NET_WM_WINDOW_TYPE_DESKTOP` window, stacked below other windows, click-through (empty input shape), never takes focus. |
 | `background.rs` | Captures one video frame into `~/.cache/lumen/frame-<hash>.jpg` and sets it as GNOME's wallpaper with `gsettings`, because the Activities overview doesn't show our window. |
 | `power.rs` | `on_battery()` reads `/sys/class/power_supply`. It ignores peripheral batteries (`scope=Device`) and treats any online non-battery supply (Mains, USB-C) as plugged in. |
+| `cover.rs` | Parses the extension's reports (`covered <monitors> <monitor>:<app>...`, `hidden`, `shown`) and decides whether they hide the wallpaper, skipping apps in `play_behind`. |
 | `ipc.rs` | One request line per connection. The reply is `ok <msg>` or `error <msg>`. The socket is `$XDG_RUNTIME_DIR/lumen.sock`. |
 | `paths.rs` | XDG paths, and `~` expansion for settings edited by hand. |
+
+`extension/lumen@lumen-wallpaper/` is the helper GNOME Shell extension (GJS,
+GNOME 45+). It watches windows from inside GNOME Shell and reports the apps of
+maximized and fullscreen windows on the current workspace, or that the screen
+is locked. It only reports. All decisions, including `play_behind`, stay in
+the daemon. GNOME Shell caches extension code, so after changing it the user
+must log out and back in to load the new version.
 
 ## Things that are easy to get wrong
 
 - **Pause state is not just mpv's `pause` property.** `PlayState` tracks *why*
-  the video is paused: `user_paused` (`lumen pause`) or `battery_paused`.
-  mpv's pause is set to `user_paused || (battery_paused && settled)`. Always
+  the video is paused: `user_paused` (`lumen pause`), or one of two
+  `AutoPause`s, `battery` and `hidden`. mpv's pause is set to
+  `user_paused || ((battery.paused || hidden.paused) && settled)`. Always
   change the state, then call `apply()`; never set mpv's `pause` directly.
   The rules:
-  - A battery pause starts and ends only when the rule
-    `pause_on_battery && on_battery` changes. `set_power()` handles this, and
-    `reload` calls it too, so turning the setting on or off applies at once.
-  - `resume` clears both pauses, which means playing on battery until the next
-    time the charger is unplugged.
+  - An automatic pause starts and ends only when its rule changes:
+    `pause_on_battery && on_battery` (`set_power()`) or
+    `pause_when_hidden && wallpaper_hidden` (`set_cover()`). `reload` calls
+    both, so turning a setting on or off applies at once.
+  - `resume` clears all pauses, which means playing on battery until the next
+    time the charger is unplugged, and behind windows until the wallpaper is
+    next hidden.
   - Plugging in never resumes a video the user paused.
-- **Settling:** after a file loads, a battery pause waits until the video has
+- **Settling:** after a file loads, an automatic pause waits until the video has
   played for `FRAME_DELAY` (1 s) after `PlaybackRestart`. That way the
   wallpaper never freezes on a black fade-in, and the still frame is captured
   at the same moment.
