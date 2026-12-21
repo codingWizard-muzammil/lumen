@@ -11,7 +11,7 @@ libc = "0.2"
 libmpv2 = { version = "7", default-features = false }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
-x11rb = { version = "0.14", features = ["shape"] }
+x11rb = { version = "0.14", features = ["randr", "shape"] }
 
 [profile.release]
 lto = true

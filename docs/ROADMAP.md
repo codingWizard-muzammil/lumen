@@ -6,6 +6,6 @@
 - [ ] Start at login
 - [x] Pause on battery
 - [ ] Install the `lumen` command system-wide
-- [ ] One window per monitor
+- [x] One window per monitor, with a choice of monitors and a pause for each
 - [x] Pause when a window is maximized or fullscreen (needs a small GNOME Shell
       helper extension)

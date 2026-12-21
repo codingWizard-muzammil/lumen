@@ -3,6 +3,7 @@ mod config;
 mod cover;
 mod daemon;
 mod ipc;
+mod monitor;
 mod paths;
 mod player;
 mod power;
@@ -50,6 +51,8 @@ enum Cmd {
     Toggle,
     /// Show whether Lumen is running and what it plays
     Status,
+    /// List the monitors and their numbers, for `lumen set monitors`
+    Monitors,
     /// Apply changes made to the settings file
     Reload,
     /// Print the settings file's path (creates it if missing)
@@ -80,6 +83,12 @@ enum Setting {
     },
     /// On: crop the video to fill the screen. Off: show the whole video
     Fill { switch: Switch },
+    /// The monitors that play the video, such as `1 2`, or `all`
+    /// (`lumen monitors` shows the numbers; the others show a still frame)
+    Monitors {
+        #[arg(required = true, value_name = "NUMBERS|all")]
+        which: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -137,6 +146,7 @@ fn run(cmd: Cmd) -> Result<()> {
                 Ok(())
             }
         },
+        Cmd::Monitors => list_monitors(),
         Cmd::Config => {
             let path = paths::config_file()?;
             if !path.exists() {
@@ -191,6 +201,10 @@ fn set(setting: Setting) -> Result<()> {
             config.fill = switch.on();
             format!("fill: {}", on_off(switch.on()))
         }
+        Setting::Monitors { which } => {
+            config.monitors = parse_monitors(&which)?;
+            format!("monitors: {}", monitor::list(&config.monitors))
+        }
     };
     config.save()?;
     if let Some(reply) = ipc::request("reload")? {
@@ -215,6 +229,49 @@ fn show_settings(config: &Config) {
     println!("sound:       {}", on_off(config.sound));
     println!("volume:      {}", config.volume);
     println!("fill:        {}", on_off(config.fill));
+    println!("monitors:    {}", monitor::list(&config.monitors));
+}
+
+/// `all`, or monitor numbers from 1. Empty means all.
+fn parse_monitors(which: &[String]) -> Result<Vec<usize>> {
+    if let [one] = which
+        && one.eq_ignore_ascii_case("all")
+    {
+        return Ok(Vec::new());
+    }
+    let mut numbers = which
+        .iter()
+        .map(|w| match w.parse::<usize>() {
+            Ok(n) if n > 0 => Ok(n),
+            _ => bail!("not a monitor number: {w} (use 1, 2, ... or `all`)"),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    numbers.sort_unstable();
+    numbers.dedup();
+    Ok(numbers)
+}
+
+/// Print the monitors with their numbers, and which ones play the video.
+fn list_monitors() -> Result<()> {
+    let wanted = Config::load()?.monitors;
+    let monitors = window::Display::connect()?.monitors()?;
+    let chosen = monitor::choose(&monitors, &wanted);
+    for m in &monitors {
+        let shows = if chosen.contains(m) {
+            "video"
+        } else {
+            "still frame"
+        };
+        println!(
+            "{}  {:<10} {:>9} at {},{}  {shows}",
+            m.number,
+            m.name,
+            format!("{}x{}", m.width, m.height),
+            m.x,
+            m.y
+        );
+    }
+    Ok(())
 }
 
 fn app_list(apps: &[String]) -> String {

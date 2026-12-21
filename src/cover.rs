@@ -2,7 +2,8 @@
 //!
 //! The extension sends one of:
 //! - `covered <monitors> [<monitor>:<app>]...`: the maximized and fullscreen
-//!   windows on the current workspace, for example `covered 1 0:google-chrome`
+//!   windows on the current workspace, for example `covered 1 0:google-chrome`.
+//!   Monitors count from 0, left to right: 0 is Lumen's monitor 1.
 //! - `hidden`: something hides everything, such as the lock screen
 //! - `shown`: nothing is known to cover the wallpaper (the extension stopped)
 //!
@@ -35,19 +36,17 @@ impl Cover {
         })
     }
 
-    /// Is the wallpaper hidden? Yes if every monitor has a window from an app
-    /// that isn't in `play_behind`.
-    pub fn hides(&self, play_behind: &[String]) -> bool {
+    /// Is the wallpaper hidden on `monitor` (counted from 0)? Yes if it has a
+    /// window from an app that isn't in `play_behind`.
+    pub fn hides(&self, monitor: usize, play_behind: &[String]) -> bool {
         match self {
             Self::Shown => false,
             Self::Hidden => true,
             Self::Windows { monitors, windows } => {
-                *monitors > 0
-                    && (0..*monitors).all(|m| {
-                        windows
-                            .iter()
-                            .any(|(wm, app)| *wm == m && !plays_behind(app, play_behind))
-                    })
+                monitor < *monitors
+                    && windows
+                        .iter()
+                        .any(|(m, app)| *m == monitor && !plays_behind(app, play_behind))
             }
         }
     }
@@ -126,19 +125,23 @@ mod tests {
     #[test]
     fn play_behind_apps_dont_hide_the_wallpaper() {
         let terminal = list(&["terminal"]);
-        assert!(cover("covered 1 0:google-chrome").hides(&terminal));
-        assert!(!cover("covered 1 0:org.gnome.Terminal").hides(&terminal));
-        assert!(cover("covered 1 0:org.gnome.Terminal").hides(&[]));
+        assert!(cover("covered 1 0:google-chrome").hides(0, &terminal));
+        assert!(!cover("covered 1 0:org.gnome.Terminal").hides(0, &terminal));
+        assert!(cover("covered 1 0:org.gnome.Terminal").hides(0, &[]));
         // Chrome is behind the transparent terminal: still hidden.
-        assert!(cover("covered 1 0:org.gnome.Terminal 0:google-chrome").hides(&terminal));
-        assert!(!cover("covered 1").hides(&terminal));
-        assert!(cover("hidden").hides(&terminal));
+        assert!(cover("covered 1 0:org.gnome.Terminal 0:google-chrome").hides(0, &terminal));
+        assert!(!cover("covered 1").hides(0, &terminal));
+        assert!(cover("hidden").hides(0, &terminal));
+        assert!(!cover("shown").hides(0, &terminal));
     }
 
     #[test]
-    fn every_monitor_must_be_covered() {
-        assert!(!cover("covered 2 0:code").hides(&[]));
-        assert!(cover("covered 2 0:code 1:code").hides(&[]));
+    fn each_monitor_counts_on_its_own() {
+        let covered = cover("covered 2 0:code");
+        assert!(covered.hides(0, &[]));
+        assert!(!covered.hides(1, &[]));
+        assert!(!covered.hides(2, &[])); // the extension doesn't know it yet
+        assert!(cover("hidden").hides(1, &[])); // the lock screen hides all
     }
 
     #[test]

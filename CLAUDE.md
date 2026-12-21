@@ -1,7 +1,8 @@
 # Lumen
 
 A live video wallpaper for GNOME on Wayland, written in Rust. It is a single
-binary: libmpv draws into an X11 desktop-type window through XWayland, and a
+binary: on each chosen monitor, a libmpv player draws into its own X11
+desktop-type window through XWayland, and a
 Unix socket lets the `lumen` commands control the running daemon. The
 [README](README.md) has the user-facing docs and benchmarks, and
 [docs/ROADMAP.md](docs/ROADMAP.md) has what's done and what's next.
@@ -21,31 +22,35 @@ There is no CI. Keep `cargo clippy` free of warnings.
 
 | File | What it does |
 | --- | --- |
-| `main.rs` | clap CLI. `start` spawns `lumen daemon` detached (setsid, log to `~/.cache/lumen/lumen.log`) and waits for the socket. Every other command sends one IPC request. `set <setting> <value>` saves the setting, then sends `reload`. `set` with no setting prints all settings. `set video` starts the daemon if it isn't running. |
-| `daemon.rs` | The long-running process. The **main thread** loops on mpv events (startup log, still-frame capture, "settling"). The **socket thread** answers requests (`status pause resume toggle reload stop`, plus the extension's reports, see `cover.rs`). The **power thread** polls the power source every 3 s. Shared state is `Shared { mpv, config: Mutex<Config>, state: Mutex<PlayState> }`. |
-| `config.rs` | `~/.config/lumen/config.toml`: `video`, `sound`, `volume`, `fill`, `pause_on_battery`, `pause_when_hidden`, `play_behind`. It uses `serde(default, deny_unknown_fields)`, so a missing key falls back to its default. `save()` writes the whole file from a hand-written template that keeps the comments. **A new setting must be added in four places: the struct, `Default`, the `save()` template and the test.** |
-| `player.rs` | Creates mpv (hwdec, loop, no UI, small cache). `apply_config` sets the properties that can change while playing (`aid`, `volume`, `panscan`). |
-| `window.rs` | x11rb: a fullscreen `_NET_WM_WINDOW_TYPE_DESKTOP` window, stacked below other windows, click-through (empty input shape), never takes focus. |
+| `main.rs` | clap CLI. `start` spawns `lumen daemon` detached (setsid, log to `~/.cache/lumen/lumen.log`) and waits for the socket. `monitors` asks X directly and needs no daemon. Every other command sends one IPC request. `set <setting> <value>` saves the setting, then sends `reload`. `set` with no setting prints all settings. `set video` starts the daemon if it isn't running. |
+| `daemon.rs` | The long-running process. The **main thread** waits for RandR monitor changes and calls `update_screens()`, which starts, moves or stops players to match the chosen monitors (also run at startup and on `reload`). Each **player thread** loops on its mpv's events (startup log, still-frame capture, "settling") and ends when that mpv quits. The **socket thread** answers requests (`status pause resume toggle reload stop`, plus the extension's reports, see `cover.rs`). The **power thread** polls the power source every 3 s. Shared state is `Shared { display, config: Mutex<Config>, state: Mutex<PlayState>, overview: Mutex<Option<PathBuf>> }`; `PlayState.screens` holds one `Screen { player, monitor, pause }` per playing monitor. |
+| `config.rs` | `~/.config/lumen/config.toml`: `video`, `sound`, `volume`, `fill`, `pause_on_battery`, `pause_when_hidden`, `play_behind`, `monitors`. It uses `serde(default, deny_unknown_fields)`, so a missing key falls back to its default. `save()` writes the whole file from a hand-written template that keeps the comments. **A new setting must be added in four places: the struct, `Default`, the `save()` template and the test.** |
+| `player.rs` | `Player`: one monitor's window plus its mpv (hwdec, loop, no UI, small cache). Its `Drop` destroys mpv **before** the window. `apply_config` sets the properties that can change while playing (`aid`, `volume`, `panscan`); only the first monitor gets sound. |
+| `window.rs` | x11rb `Display`: one shared X connection. Lists monitors with RandR 1.5, creates per-monitor `_NET_WM_WINDOW_TYPE_DESKTOP` windows (stacked below other windows, click-through, never focused), and waits for RandR change events. |
+| `monitor.rs` | Pure logic: numbers monitors left to right (`number`), and picks the ones that play (`choose`: the wanted numbers, or all if none of them is connected). |
 | `background.rs` | Captures one video frame into `~/.cache/lumen/frame-<hash>.jpg` and sets it as GNOME's wallpaper with `gsettings`, because the Activities overview doesn't show our window. |
 | `power.rs` | `on_battery()` reads `/sys/class/power_supply`. It ignores peripheral batteries (`scope=Device`) and treats any online non-battery supply (Mains, USB-C) as plugged in. |
-| `cover.rs` | Parses the extension's reports (`covered <monitors> <monitor>:<app>...`, `hidden`, `shown`) and decides whether they hide the wallpaper, skipping apps in `play_behind`. |
+| `cover.rs` | Parses the extension's reports (`covered <monitors> <monitor>:<app>...`, `hidden`, `shown`) and decides whether they hide one monitor's wallpaper, skipping apps in `play_behind`. Report monitors count from 0, left to right. |
 | `ipc.rs` | One request line per connection. The reply is `ok <msg>` or `error <msg>`. The socket is `$XDG_RUNTIME_DIR/lumen.sock`. |
 | `paths.rs` | XDG paths, and `~` expansion for settings edited by hand. |
 
 `extension/lumen@lumen-wallpaper/` is the helper GNOME Shell extension (GJS,
 GNOME 45+). It watches windows from inside GNOME Shell and reports the apps of
 maximized and fullscreen windows on the current workspace, or that the screen
-is locked. It only reports. All decisions, including `play_behind`, stay in
+is locked. It numbers monitors left to right, the same as `monitor::number`;
+keep the two in step. It only reports. All decisions, including `play_behind`, stay in
 the daemon. GNOME Shell caches extension code, so after changing it the user
 must log out and back in to load the new version.
 
 ## Things that are easy to get wrong
 
 - **Pause state is not just mpv's `pause` property.** `PlayState` tracks *why*
-  the video is paused: `user_paused` (`lumen pause`), or one of two
-  `AutoPause`s, `battery` and `hidden`. mpv's pause is set to
-  `user_paused || ((battery.paused || hidden.paused) && settled)`. Always
-  change the state, then call `apply()`; never set mpv's `pause` directly.
+  the video is paused: `user_paused` (`lumen pause`) and the `battery`
+  `AutoPause` apply to every monitor; the `hidden` `AutoPause` and `settled`
+  live in each screen's `ScreenPause`. Each mpv's pause is set to
+  `user_paused || ((battery.paused || screen.hidden.paused) && screen.settled)`.
+  Always change the state, then call `apply()`; never set mpv's `pause`
+  directly (`load()` is the one exception, while the screen isn't settled).
   The rules:
   - An automatic pause starts and ends only when its rule changes:
     `pause_on_battery && on_battery` (`set_power()`) or
@@ -59,11 +64,13 @@ must log out and back in to load the new version.
   played for `FRAME_DELAY` (1 s) after `PlaybackRestart`. That way the
   wallpaper never freezes on a black fade-in, and the still frame is captured
   at the same moment.
-- **Exiting:** the daemon ends with `std::process::exit(0)` and deliberately
-  tears nothing down. Dropping the X connection before mpv's video output
-  makes Xlib abort the process.
+- **Exiting:** the daemon ends with `std::process::exit(0)` (from the socket
+  thread, on `stop`) and deliberately tears nothing down. Dropping the X
+  connection before mpv's video output makes Xlib abort the process. A single
+  monitor's player is stopped by sending its mpv `quit`; its thread then drops
+  the last `Arc<Player>`, which destroys mpv and then the window.
 - **Lock order:** take the `config` lock briefly and release it before taking
-  `state`. Never hold both at once.
+  `state` or `overview`. Never hold two of them at once.
 - Known open issue: the daemon sometimes dies with
   `XIO: fatal IO error 62 (Timer expired)`, which means it lost its X
   connection (possibly after suspend or a GNOME restart). Nobody has looked

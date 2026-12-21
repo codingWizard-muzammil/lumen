@@ -26,6 +26,9 @@ pub struct Config {
     /// Apps that don't count as hiding the wallpaper, such as a transparent
     /// terminal: the video keeps playing behind them.
     pub play_behind: Vec<String>,
+    /// The monitors that play the video, numbered from 1, left to right.
+    /// Empty means all of them.
+    pub monitors: Vec<usize>,
 }
 
 impl Default for Config {
@@ -38,6 +41,7 @@ impl Default for Config {
             pause_on_battery: true,
             pause_when_hidden: true,
             play_behind: Vec::new(),
+            monitors: Vec::new(),
         }
     }
 }
@@ -56,6 +60,12 @@ impl Config {
         if config.volume > 100 {
             bail!(
                 "invalid settings in {}: volume must be 0–100",
+                path.display()
+            );
+        }
+        if config.monitors.contains(&0) {
+            bail!(
+                "invalid settings in {}: monitors are numbered from 1",
                 path.display()
             );
         }
@@ -81,6 +91,12 @@ impl Config {
             .map(|app| toml_string(app))
             .collect::<Vec<_>>()
             .join(", ");
+        let monitors = self
+            .monitors
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
         let text = format!(
             "# Lumen settings. After editing, run `lumen reload` to apply them.\n\
              \n\
@@ -98,6 +114,11 @@ impl Config {
              # false: show the whole video, with black bars if the shape doesn't match.\n\
              # `lumen set fill on` / `lumen set fill off`\n\
              fill = {}\n\
+             \n\
+             # The monitors that play the video, numbered left to right (`lumen monitors`\n\
+             # lists them). The others show a still frame of it. [] means all monitors.\n\
+             # `lumen set monitors 1 2` / `lumen set monitors all`\n\
+             monitors = [{monitors}]\n\
              \n\
              # Pause while the laptop runs on battery and resume when it is plugged in.\n\
              # `lumen set battery on` / `lumen set battery off`\n\
@@ -154,11 +175,13 @@ mod tests {
             pause_on_battery: false,
             pause_when_hidden: false,
             play_behind: vec!["terminal".into(), "say \"hi\"".into()],
+            monitors: vec![1, 3],
         };
         let video = toml_string(cfg.video.as_ref().unwrap().to_str().unwrap());
         let text = format!(
             "video = {video}\nsound = true\nvolume = 70\nfill = false\npause_on_battery = false\n\
-             pause_when_hidden = false\nplay_behind = [\"terminal\", \"say \\\"hi\\\"\"]\n"
+             pause_when_hidden = false\nplay_behind = [\"terminal\", \"say \\\"hi\\\"\"]\n\
+             monitors = [1, 3]\n"
         );
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
     }

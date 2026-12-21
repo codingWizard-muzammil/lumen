@@ -101,6 +101,7 @@ lumen stop
 lumen pause                         # also: resume, toggle
 lumen status                        # "playing /path/to/video.mp4" or "not running"
 lumen set                           # show all settings (see below to change them)
+lumen monitors                      # list the monitors and their numbers
 lumen config                        # print the settings file's path
 lumen reload                        # apply changes made to the settings file
 ```
@@ -121,6 +122,7 @@ lumen set play-behind terminal  # apps that don't pause it, such as a transparen
 lumen set sound on            # off skips the audio track, which saves CPU
 lumen set volume 70           # 0–100, used when sound is on
 lumen set fill off            # on: crop to fill the screen, off: whole video
+lumen set monitors 2          # play on monitor 2 only; `all` for every monitor
 ```
 
 Or edit the settings file, `~/.config/lumen/config.toml`:
@@ -133,9 +135,38 @@ fill = true     # true = crop to fill the screen, false = whole video with black
 pause_on_battery = true   # pause when the charger is unplugged, resume when plugged in
 pause_when_hidden = true  # pause behind maximized or fullscreen windows and the lock screen
 play_behind = ["terminal"]  # apps the video keeps playing behind
+monitors = []   # monitors that play the video, such as [1, 2]; [] = all
 ```
 
 Run `lumen reload` after editing. Settings apply without restarting the video.
+
+### Monitors
+
+With more than one monitor, Lumen plays the video on all of them by default,
+each in its own window, so every monitor shows the whole video. To play on
+only some of them, list their numbers. `lumen monitors` shows the numbers,
+which go from left to right:
+
+```
+$ lumen monitors
+1  eDP-1      1920x1080 at 0,0     video
+2  HDMI-1     2560x1440 at 1920,0  still frame
+$ lumen set monitors 1 2      # or: lumen set monitors all
+```
+
+- Monitors that don't play the video show a still frame of it, so the
+  desktop still matches.
+- Each monitor pauses on its own: a maximized window on one monitor pauses
+  only that monitor's video (see [Pause when hidden](#pause-when-hidden)).
+  The battery, the lock screen and `lumen pause` pause every monitor.
+- Plugging in, removing or moving a monitor applies straight away. If none of
+  the monitors you chose is connected, the video plays on all of them.
+- Each monitor that plays decodes the video again, so every extra monitor
+  costs a little more memory and CPU. The sound, if it's on, plays once.
+- `lumen status` shows what each monitor is doing.
+- The helper extension must be this version or newer, because older ones
+  number the monitors differently. Copy it again (see
+  [Pause when hidden](#pause-when-hidden)), then log out and back in.
 
 ### Pause on battery
 
@@ -155,8 +186,8 @@ On by default, but it only works with the Lumen helper GNOME Shell extension
 installed. Lumen pauses the video when you can't see it, and resumes when
 you can:
 
-- a maximized or fullscreen window covers the screen (on every monitor, if
-  you have more than one), on the current workspace
+- a maximized or fullscreen window covers the screen, on the current
+  workspace. With more than one monitor, each one pauses on its own.
 - the screen is locked
 
 Lumen can't see Wayland windows by itself, so the extension watches them from
@@ -209,10 +240,15 @@ maximized: org.gnome.Terminal (plays behind)
 ## How it works
 
 - **Window:** GNOME on Wayland doesn't let normal apps sit below the desktop,
-  so Lumen opens an X11 window through XWayland and marks it as
+  so Lumen opens an X11 window through XWayland for each monitor (found with
+  RandR) and marks it as
   `_NET_WM_WINDOW_TYPE_DESKTOP`. It asks to be stacked below other desktop
   widgets, such as Conky, and lets every click pass through.
-- **Playback:** libmpv draws into that window with VA-API hardware decoding. It
+- **Monitors:** Lumen numbers the monitors left to right and opens a window,
+  with its own libmpv player, on each one that plays the video. It listens
+  for RandR events, so monitors that are plugged in, removed or moved get
+  windows added, closed or moved.
+- **Playback:** libmpv draws into each window with VA-API hardware decoding. It
   loops the video, skips audio when sound is off, and keeps a small read-ahead
   buffer.
 - **Overview:** the Activities overview draws GNOME's normal wallpaper, not
@@ -225,8 +261,9 @@ maximized: org.gnome.Terminal (plays behind)
 - **Hidden:** the helper extension watches windows inside GNOME Shell. When
   the maximized and fullscreen windows change, it sends their apps to Lumen's
   socket (`covered 1 0:google-chrome`), and `hidden` when the screen locks.
-  Lumen pauses if every monitor has such a window from an app that isn't in
-  `play_behind`. When Lumen starts, the extension sees its socket appear and
-  sends the current state.
+  Monitors are numbered from 0, left to right, the same order Lumen uses.
+  Lumen pauses a monitor's video if that monitor has such a window from an
+  app that isn't in `play_behind`. When Lumen starts, the extension sees its
+  socket appear and sends the current state.
 - **Control:** the `lumen` commands talk to the running wallpaper over a Unix
   socket at `$XDG_RUNTIME_DIR/lumen.sock`

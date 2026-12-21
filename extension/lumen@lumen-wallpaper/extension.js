@@ -10,9 +10,13 @@
 //   hidden                                  the screen is locked
 //   shown                                   the extension was turned off
 //
-// Lumen decides whether that hides the wallpaper (it skips the apps in its
-// `play_behind` setting) and whether to pause. If Lumen isn't running,
-// nothing happens.
+// Monitors are numbered from 0, left to right (top to bottom when they line
+// up), the same order Lumen numbers them in. GNOME's own monitor indices can
+// follow a different order.
+//
+// Lumen decides whether that hides each monitor's wallpaper (it skips the
+// apps in its `play_behind` setting) and whether to pause. If Lumen isn't
+// running, nothing happens.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -142,19 +146,27 @@ function coverReport() {
     if (Main.sessionMode.isLocked)
         return 'hidden';
     const workspace = global.workspace_manager.get_active_workspace();
+    const order = monitorOrder();
     const windows = new Set();
     for (const actor of global.get_window_actors()) {
         const win = actor.meta_window;
         if (win.get_window_type() !== Meta.WindowType.NORMAL ||
             win.minimized ||
-            win.get_monitor() < 0 ||
+            !order.has(win.get_monitor()) ||
             !win.located_on_workspace(workspace))
             continue;
         if (win.is_fullscreen() || isMaximized(win))
-            windows.add(`${win.get_monitor()}:${appId(win)}`);
+            windows.add(`${order.get(win.get_monitor())}:${appId(win)}`);
     }
     // Sorted, so the same windows always give the same report.
     return ['covered', global.display.get_n_monitors(), ...[...windows].sort()].join(' ');
+}
+
+// GNOME's monitor index -> the monitor's place from left to right.
+function monitorOrder() {
+    const monitors = [...Main.layoutManager.monitors]
+        .sort((a, b) => a.x - b.x || a.y - b.y);
+    return new Map(monitors.map((monitor, place) => [monitor.index, place]));
 }
 
 // The app's ID without `.desktop`, such as `org.gnome.Terminal`, or the
