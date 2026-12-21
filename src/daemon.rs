@@ -2,6 +2,7 @@
 //!
 //! Main thread: waits on mpv events (startup report, still frame capture).
 //! Socket thread: answers `lumen pause/resume/status/reload/stop`.
+//! Power thread: pauses on battery and resumes on mains, if that is turned on.
 
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -13,21 +14,59 @@ use libmpv2::Mpv;
 use libmpv2::events::Event;
 
 use crate::config::Config;
-use crate::{background, ipc, player, window};
+use crate::{background, ipc, player, power, window};
 
 /// How long to play before grabbing the still frame (skips fade-in from black).
 const FRAME_DELAY: Duration = Duration::from_secs(1);
 
+/// How often to check whether the charger was plugged in or out.
+const POWER_POLL: Duration = Duration::from_secs(3);
+
 struct Shared {
     mpv: Mpv,
     config: Mutex<Config>,
+    state: Mutex<PlayState>,
 }
 
-/// Still-frame capture for the file that is loaded.
+/// Why the video is paused. The user's pause and the battery pause are kept
+/// apart, so plugging the charger in never resumes a video the user paused.
+#[derive(Default)]
+struct PlayState {
+    /// `lumen pause`.
+    user_paused: bool,
+    /// Paused because the laptop went on battery. `lumen resume` clears it
+    /// until the next time the charger is unplugged.
+    battery_paused: bool,
+    /// Last known power source.
+    on_battery: bool,
+    /// `pause_on_battery` is on and we are on battery. Battery pauses start
+    /// when this turns true and end when it turns false.
+    battery_rule: bool,
+    /// The loaded video has played for a moment. Until then a battery pause
+    /// waits, so the wallpaper never freezes on a fade-in from black.
+    settled: bool,
+}
+
+impl PlayState {
+    fn paused(&self) -> bool {
+        self.user_paused || (self.battery_paused && self.settled)
+    }
+
+    fn describe(&self) -> &'static str {
+        match (self.paused(), self.user_paused) {
+            (false, _) => "playing",
+            (true, true) => "paused",
+            (true, false) => "paused (on battery)",
+        }
+    }
+}
+
+/// Settling and still-frame capture for the file that is loaded.
+/// The frame path is `None` when the frame is cached already (or can't be).
 enum Frame {
     Idle,
-    WaitPlayback(PathBuf),
-    Due(PathBuf, Instant),
+    WaitPlayback(Option<PathBuf>),
+    Due(Option<PathBuf>, Instant),
 }
 
 pub fn run() -> Result<()> {
@@ -50,10 +89,16 @@ fn serve(listener: UnixListener, start: Instant) -> Result<()> {
     let shared = Arc::new(Shared {
         mpv,
         config: Mutex::new(config),
+        state: Mutex::new(PlayState::default()),
     });
+    set_power(&shared, power::on_battery());
     {
         let shared = Arc::clone(&shared);
         std::thread::spawn(move || listen(listener, &shared));
+    }
+    {
+        let shared = Arc::clone(&shared);
+        std::thread::spawn(move || watch_power(&shared));
     }
 
     let mpv = &shared.mpv;
@@ -68,17 +113,17 @@ fn serve(listener: UnixListener, start: Instant) -> Result<()> {
             Some(Ok(Event::Shutdown)) => break,
             Some(Ok(Event::FileLoaded)) => {
                 let path: String = mpv.get_property("path").unwrap_or_default();
-                frame = match background::frame_path(Path::new(&path)) {
+                frame = Frame::WaitPlayback(match background::frame_path(Path::new(&path)) {
                     Ok(f) if f.is_file() => {
                         set_overview(&f, fill(&shared));
-                        Frame::Idle
+                        None
                     }
-                    Ok(f) => Frame::WaitPlayback(f),
+                    Ok(f) => Some(f),
                     Err(e) => {
                         eprintln!("lumen: no still frame for {path}: {e:#}");
-                        Frame::Idle
+                        None
                     }
-                };
+                });
             }
             Some(Ok(Event::PlaybackRestart)) => {
                 if !reported {
@@ -102,10 +147,18 @@ fn serve(listener: UnixListener, start: Instant) -> Result<()> {
         if let Frame::Due(f, due) = &frame
             && Instant::now() >= *due
         {
-            match background::capture(mpv, f) {
-                Ok(()) => set_overview(f, fill(&shared)),
-                Err(e) => eprintln!("lumen: could not capture still frame: {e:#}"),
+            if let Some(f) = f {
+                match background::capture(mpv, f) {
+                    Ok(()) => set_overview(f, fill(&shared)),
+                    Err(e) => eprintln!("lumen: could not capture still frame: {e:#}"),
+                }
             }
+            let mut state = shared.state.lock().unwrap();
+            state.settled = true;
+            if let Err(e) = apply(&shared, &state) {
+                eprintln!("lumen: {e:#}");
+            }
+            drop(state);
             frame = Frame::Idle;
         }
     }
@@ -132,19 +185,23 @@ fn listen(listener: UnixListener, shared: &Shared) {
 }
 
 fn handle(request: &str, shared: &Shared) -> Result<String> {
-    let mpv = &shared.mpv;
     let set_pause = |paused: bool| {
-        mpv.set_property("pause", paused)
-            .map_err(|e| anyhow!("mpv: {e}"))
+        let mut state = shared.state.lock().unwrap();
+        state.user_paused = paused;
+        if !paused {
+            // An explicit resume plays on battery too, until the next unplug.
+            state.battery_paused = false;
+        }
+        apply(shared, &state)?;
+        Ok(state.describe().into())
     };
     match request {
-        "status" => status(mpv),
-        "pause" => set_pause(true).map(|()| "paused".into()),
-        "resume" => set_pause(false).map(|()| "playing".into()),
+        "status" => Ok(status(shared)),
+        "pause" => set_pause(true),
+        "resume" => set_pause(false),
         "toggle" => {
-            let paused: bool = mpv.get_property("pause").map_err(|e| anyhow!("mpv: {e}"))?;
-            set_pause(!paused)?;
-            Ok(if paused { "playing" } else { "paused" }.into())
+            let paused = shared.state.lock().unwrap().paused();
+            set_pause(!paused)
         }
         "reload" => reload(shared),
         "stop" => Ok("stopped".into()),
@@ -152,15 +209,54 @@ fn handle(request: &str, shared: &Shared) -> Result<String> {
     }
 }
 
-fn status(mpv: &Mpv) -> Result<String> {
-    let paused: bool = mpv.get_property("pause").unwrap_or(false);
-    let path: String = mpv
+fn status(shared: &Shared) -> String {
+    let path: String = shared
+        .mpv
         .get_property("path")
         .unwrap_or_else(|_| "(loading)".into());
-    Ok(format!(
-        "{} {path}",
-        if paused { "paused" } else { "playing" }
-    ))
+    format!("{} {path}", shared.state.lock().unwrap().describe())
+}
+
+/// Make mpv match `state`.
+fn apply(shared: &Shared, state: &PlayState) -> Result<()> {
+    shared
+        .mpv
+        .set_property("pause", state.paused())
+        .map_err(|e| anyhow!("mpv: {e}"))
+}
+
+fn watch_power(shared: &Shared) {
+    loop {
+        std::thread::sleep(POWER_POLL);
+        set_power(shared, power::on_battery());
+    }
+}
+
+/// Record the power source and start or end a battery pause if the rule
+/// (`pause_on_battery` and on battery) changed.
+fn set_power(shared: &Shared, on_battery: bool) {
+    let enabled = shared.config.lock().unwrap().pause_on_battery;
+    let mut state = shared.state.lock().unwrap();
+    if state.on_battery != on_battery {
+        eprintln!(
+            "lumen: {}",
+            if on_battery {
+                "on battery"
+            } else {
+                "plugged in"
+            }
+        );
+    }
+    state.on_battery = on_battery;
+    let rule = enabled && on_battery;
+    if rule == state.battery_rule {
+        return;
+    }
+    state.battery_rule = rule;
+    state.battery_paused = rule;
+    if let Err(e) = apply(shared, &state) {
+        eprintln!("lumen: {e:#}");
+    }
 }
 
 /// Re-read the settings file and apply what changed.
@@ -169,11 +265,16 @@ fn reload(shared: &Shared) -> Result<String> {
     let video = checked_video(&new)?;
     player::apply_config(&shared.mpv, &new)?;
     let old = std::mem::replace(&mut *shared.config.lock().unwrap(), new.clone());
+    let on_battery = shared.state.lock().unwrap().on_battery;
+    set_power(shared, on_battery);
 
     let current: String = shared.mpv.get_property("path").unwrap_or_default();
     if Path::new(&current) != video {
+        let mut state = shared.state.lock().unwrap();
+        state.user_paused = false;
+        state.settled = false;
         load(&shared.mpv, &video)?;
-        return Ok(format!("playing {}", video.display()));
+        return Ok(format!("{} {}", state.describe(), video.display()));
     }
     if old.fill != new.fill {
         let frame = background::frame_path(&video)?;

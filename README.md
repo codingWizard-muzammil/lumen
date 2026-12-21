@@ -101,6 +101,8 @@ lumen pause                   # also: resume, toggle
 lumen status                  # "playing /path/to/video.mp4" or "not running"
 lumen config                  # print the settings file's path
 lumen reload                  # apply changes made to the settings file
+lumen battery off             # keep playing on battery (`on` turns pausing back on)
+lumen battery                 # show whether pausing on battery is on
 ```
 
 Lumen runs in the background and keeps playing after you close the terminal.
@@ -115,9 +117,22 @@ video = "/home/you/Videos/rain.mp4"
 sound = false   # off skips the audio track entirely, which saves CPU
 volume = 50     # 0–100, used when sound is on
 fill = true     # true = crop to fill the screen, false = whole video with black bars
+pause_on_battery = true   # pause when the charger is unplugged, resume when plugged in
 ```
 
 Run `lumen reload` after editing. Settings apply without restarting the video.
+
+### Pause on battery
+
+On by default. When you unplug the charger, Lumen pauses the video, and it
+resumes when you plug the charger back in. Desktops without a battery are
+never paused. Turn it off or on at any time with `lumen battery off` and
+`lumen battery on`, or by editing `pause_on_battery`. Either way it applies
+straight away.
+
+- A video you paused yourself with `lumen pause` stays paused when you plug in.
+- `lumen resume` on battery plays the video until the next time you unplug.
+- `lumen status` says `paused (on battery)` when the battery is the reason.
 
 ### Tips for low resource use
 
@@ -138,5 +153,9 @@ Run `lumen reload` after editing. Settings apply without restarting the video.
 - **Overview:** the Activities overview draws GNOME's normal wallpaper, not
   Lumen's window. Lumen saves one frame of the video to `~/.cache/lumen/` and
   sets it as that wallpaper, so the overview isn't black.
+- **Power:** every 3 seconds Lumen reads `/sys/class/power_supply` to see
+  whether a charger is online. Batteries in mice and keyboards are ignored.
+  After a video loads it plays for about a second before a battery pause, so
+  it never freezes on a fade-in from black.
 - **Control:** the `lumen` commands talk to the running wallpaper over a Unix
   socket at `$XDG_RUNTIME_DIR/lumen.sock`

@@ -18,6 +18,8 @@ pub struct Config {
     pub volume: u8,
     /// Crop to fill the screen (true) or show the whole video (false).
     pub fill: bool,
+    /// Pause while the laptop runs on battery, resume when plugged in.
+    pub pause_on_battery: bool,
 }
 
 impl Default for Config {
@@ -27,6 +29,7 @@ impl Default for Config {
             sound: false,
             volume: 50,
             fill: true,
+            pause_on_battery: true,
         }
     }
 }
@@ -78,8 +81,12 @@ impl Config {
              \n\
              # true: crop the video to fill the screen.\n\
              # false: show the whole video, with black bars if the shape doesn't match.\n\
-             fill = {}\n",
-            self.sound, self.volume, self.fill
+             fill = {}\n\
+             \n\
+             # Pause while the laptop runs on battery and resume when it is plugged in.\n\
+             # `lumen battery on` / `lumen battery off` changes this for you.\n\
+             pause_on_battery = {}\n",
+            self.sound, self.volume, self.fill, self.pause_on_battery
         );
 
         // Write to a temp file and rename, so a crash never leaves half a file.
@@ -117,9 +124,12 @@ mod tests {
             sound: true,
             volume: 70,
             fill: false,
+            pause_on_battery: false,
         };
         let video = toml_string(cfg.video.as_ref().unwrap().to_str().unwrap());
-        let text = format!("video = {video}\nsound = true\nvolume = 70\nfill = false\n");
+        let text = format!(
+            "video = {video}\nsound = true\nvolume = 70\nfill = false\npause_on_battery = false\n"
+        );
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
     }
 

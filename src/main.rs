@@ -4,6 +4,7 @@ mod daemon;
 mod ipc;
 mod paths;
 mod player;
+mod power;
 mod window;
 
 use std::fs::File;
@@ -13,7 +14,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 use config::Config;
 
@@ -43,11 +44,19 @@ enum Cmd {
     Status,
     /// Apply changes made to the settings file
     Reload,
+    /// Turn pausing on battery on or off (shows the setting without an argument)
+    Battery { setting: Option<Switch> },
     /// Print the settings file's path (creates it if missing)
     Config,
     /// Run the wallpaper in the foreground (used internally by `start`)
     #[command(hide = true)]
     Daemon,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Switch {
+    On,
+    Off,
 }
 
 fn main() -> ExitCode {
@@ -97,6 +106,23 @@ fn run(cmd: Cmd) -> Result<()> {
                 Ok(())
             }
         },
+        Cmd::Battery { setting } => {
+            let mut config = Config::load()?;
+            if let Some(setting) = setting {
+                config.pause_on_battery = matches!(setting, Switch::On);
+                config.save()?;
+                // Apply it now if Lumen is running; otherwise it applies at start.
+                if let Some(reply) = ipc::request("reload")? {
+                    let (kind, msg) = reply.split_once(' ').unwrap_or((&reply, ""));
+                    if kind != "ok" {
+                        bail!("saved, but Lumen could not apply it: {msg}");
+                    }
+                }
+            }
+            let state = if config.pause_on_battery { "on" } else { "off" };
+            println!("pause on battery: {state}");
+            Ok(())
+        }
         Cmd::Config => {
             let path = paths::config_file()?;
             if !path.exists() {
