@@ -1,0 +1,54 @@
+//! Where Lumen keeps its files (XDG base directories).
+
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+
+fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(
+        std::env::var_os("HOME").context("HOME is not set")?,
+    ))
+}
+
+fn xdg(var: &str, fallback: &str) -> Result<PathBuf> {
+    match std::env::var_os(var) {
+        Some(dir) if !dir.is_empty() => Ok(PathBuf::from(dir)),
+        _ => Ok(home()?.join(fallback)),
+    }
+}
+
+/// `~/.config/lumen/config.toml`
+pub fn config_file() -> Result<PathBuf> {
+    Ok(xdg("XDG_CONFIG_HOME", ".config")?.join("lumen/config.toml"))
+}
+
+/// `~/.cache/lumen/` (still frames, log)
+pub fn cache_dir() -> Result<PathBuf> {
+    Ok(xdg("XDG_CACHE_HOME", ".cache")?.join("lumen"))
+}
+
+pub fn log_file() -> Result<PathBuf> {
+    Ok(cache_dir()?.join("lumen.log"))
+}
+
+/// Control socket: `/run/user/<uid>/lumen.sock`.
+pub fn socket() -> PathBuf {
+    match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir).join("lumen.sock"),
+        _ => {
+            let uid = std::fs::metadata("/proc/self")
+                .map(|m| m.uid())
+                .unwrap_or(0);
+            PathBuf::from(format!("/tmp/lumen-{uid}.sock"))
+        }
+    }
+}
+
+/// Expand a leading `~/` so hand-edited settings can use it.
+pub fn expand_home(path: PathBuf) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(rest) => home().map(|h| h.join(rest)).unwrap_or(path),
+        Err(_) => path,
+    }
+}

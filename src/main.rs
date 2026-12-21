@@ -1,72 +1,171 @@
 mod background;
+mod config;
+mod daemon;
+mod ipc;
+mod paths;
 mod player;
 mod window;
 
-use std::path::Path;
+use std::fs::File;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
-use libmpv2::events::Event;
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
 
-/// How long to play before grabbing the still frame (skips fade-in from black).
-const FRAME_DELAY: Duration = Duration::from_secs(1);
+use config::Config;
 
-fn main() -> Result<()> {
-    let start = Instant::now();
+/// Lightweight live video wallpaper for GNOME.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
 
-    let video = std::env::args()
-        .nth(1)
-        .ok_or_else(|| anyhow!("usage: lumen <video-file>"))?;
-    if !Path::new(&video).is_file() {
-        bail!("no such file: {video}");
-    }
+#[derive(Subcommand)]
+enum Cmd {
+    /// Play a video as the wallpaper (starts Lumen if needed) and remember it
+    Set { video: PathBuf },
+    /// Start Lumen with the saved video
+    Start,
+    /// Stop Lumen
+    Stop,
+    /// Pause the video
+    Pause,
+    /// Resume the video
+    Resume,
+    /// Pause if playing, resume if paused
+    Toggle,
+    /// Show whether Lumen is running and what it plays
+    Status,
+    /// Apply changes made to the settings file
+    Reload,
+    /// Print the settings file's path (creates it if missing)
+    Config,
+    /// Run the wallpaper in the foreground (used internally by `start`)
+    #[command(hide = true)]
+    Daemon,
+}
 
-    // Still frame for the Activities overview: reuse a cached one right away,
-    // otherwise capture it shortly after playback starts.
-    let frame = background::frame_path(Path::new(&video))?;
-    let mut frame_due: Option<Instant> = None;
-    let mut frame_done = frame.is_file();
-    if frame_done {
-        if let Err(e) = background::apply(&frame) {
-            eprintln!("lumen: could not set overview wallpaper: {e:#}");
+fn main() -> ExitCode {
+    match run(Cli::parse().command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("lumen: {e:#}");
+            ExitCode::FAILURE
         }
     }
+}
 
-    let win = window::DesktopWindow::create()?;
-    let mpv = player::create(win.id)?;
-    mpv.command("loadfile", &[&video])
-        .map_err(|e| anyhow!("cannot load {video}: {e}"))?;
-
-    let mut reported = false;
-    loop {
-        let timeout = match frame_due {
-            Some(due) if !frame_done => due.saturating_duration_since(Instant::now()).as_secs_f64(),
-            _ => -1.0, // nothing scheduled: sleep until mpv has an event
-        };
-        match mpv.wait_event(timeout) {
-            Some(Ok(Event::Shutdown)) => break,
-            Some(Ok(Event::PlaybackRestart)) if !reported => {
-                reported = true;
-                frame_due = Some(Instant::now() + FRAME_DELAY);
-                let hwdec: String = mpv
-                    .get_property("hwdec-current")
-                    .unwrap_or_else(|_| "unknown".into());
-                eprintln!(
-                    "lumen: playing after {} ms (hwdec: {hwdec})",
-                    start.elapsed().as_millis()
-                );
+fn run(cmd: Cmd) -> Result<()> {
+    match cmd {
+        Cmd::Daemon => daemon::run(),
+        Cmd::Set { video } => {
+            let video = video
+                .canonicalize()
+                .with_context(|| format!("cannot find {}", video.display()))?;
+            if !video.is_file() {
+                bail!("not a file: {}", video.display());
             }
-            Some(Err(e)) => eprintln!("lumen: mpv error: {e}"),
-            _ => {}
-        }
-
-        if !frame_done && frame_due.is_some_and(|due| Instant::now() >= due) {
-            frame_done = true;
-            match background::capture(&mpv, &frame).and_then(|()| background::apply(&frame)) {
-                Ok(()) => eprintln!("lumen: overview wallpaper set to {}", frame.display()),
-                Err(e) => eprintln!("lumen: could not set overview wallpaper: {e:#}"),
+            let mut config = Config::load()?;
+            config.video = Some(video);
+            config.save()?;
+            match ipc::request("reload")? {
+                Some(reply) => print_reply(&reply),
+                None => start(),
             }
         }
+        Cmd::Start => match ipc::request("status")? {
+            Some(_) => {
+                println!("Lumen is already running");
+                Ok(())
+            }
+            None => start(),
+        },
+        Cmd::Stop => send("stop"),
+        Cmd::Pause => send("pause"),
+        Cmd::Resume => send("resume"),
+        Cmd::Toggle => send("toggle"),
+        Cmd::Reload => send("reload"),
+        Cmd::Status => match ipc::request("status")? {
+            Some(reply) => print_reply(&reply),
+            None => {
+                println!("not running");
+                Ok(())
+            }
+        },
+        Cmd::Config => {
+            let path = paths::config_file()?;
+            if !path.exists() {
+                Config::default().save()?;
+            }
+            println!("{}", path.display());
+            Ok(())
+        }
     }
-    Ok(())
+}
+
+fn send(request: &str) -> Result<()> {
+    match ipc::request(request)? {
+        Some(reply) => print_reply(&reply),
+        None => bail!("Lumen is not running (start it with `lumen start`)"),
+    }
+}
+
+fn print_reply(reply: &str) -> Result<()> {
+    let (kind, msg) = reply.split_once(' ').unwrap_or((reply, ""));
+    match kind {
+        "ok" => {
+            if !msg.is_empty() {
+                println!("{msg}");
+            }
+            Ok(())
+        }
+        _ => bail!("{msg}"),
+    }
+}
+
+/// Launch `lumen daemon` in the background and wait until it answers.
+fn start() -> Result<()> {
+    Config::load()?
+        .video
+        .context("no video set; run `lumen set <video>`")?;
+
+    let log_path = paths::log_file()?;
+    std::fs::create_dir_all(paths::cache_dir()?)?;
+    let log =
+        File::create(&log_path).with_context(|| format!("cannot create {}", log_path.display()))?;
+
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.arg("daemon")
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    // New session: closing the terminal must not take the wallpaper down.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().context("cannot start the Lumen daemon")?;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if child.try_wait()?.is_some() {
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            bail!("Lumen failed to start:\n{}", log.trim_end());
+        }
+        if let Some(reply) = ipc::request("status")? {
+            let (_, msg) = reply.split_once(' ').unwrap_or((&reply, ""));
+            println!("started: {msg}");
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    bail!("Lumen did not respond; see {}", log_path.display())
 }

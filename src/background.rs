@@ -9,8 +9,10 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use libmpv2::Mpv;
+
+use crate::paths;
 
 /// Where the still frame for `video` is (or will be) cached.
 pub fn frame_path(video: &Path) -> Result<PathBuf> {
@@ -19,7 +21,7 @@ pub fn frame_path(video: &Path) -> Result<PathBuf> {
     video.canonicalize()?.hash(&mut h);
     meta.len().hash(&mut h);
     meta.modified().ok().hash(&mut h);
-    Ok(cache_dir()?.join(format!("frame-{:016x}.jpg", h.finish())))
+    Ok(paths::cache_dir()?.join(format!("frame-{:016x}.jpg", h.finish())))
 }
 
 /// Save the frame currently on screen to `frame`, removing older frames.
@@ -39,12 +41,16 @@ pub fn capture(mpv: &Mpv, frame: &Path) -> Result<()> {
 }
 
 /// Point GNOME's wallpaper (light and dark) at `frame`.
-pub fn apply(frame: &Path) -> Result<()> {
-    let uri = format!("'file://{}'", uri_encode(frame.to_str().context("non UTF-8 path")?));
+/// `fill` matches how the video is shown: cropped to fill, or whole.
+pub fn apply(frame: &Path, fill: bool) -> Result<()> {
+    let uri = format!(
+        "'file://{}'",
+        uri_encode(frame.to_str().context("non UTF-8 path")?)
+    );
     for (key, value) in [
         ("picture-uri", uri.as_str()),
         ("picture-uri-dark", uri.as_str()),
-        ("picture-options", "'zoom'"), // same crop as mpv's panscan=1.0
+        ("picture-options", if fill { "'zoom'" } else { "'scaled'" }),
     ] {
         let status = Command::new("gsettings")
             .args(["set", "org.gnome.desktop.background", key, value])
@@ -55,14 +61,6 @@ pub fn apply(frame: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn cache_dir() -> Result<PathBuf> {
-    let base = match std::env::var_os("XDG_CACHE_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".cache"),
-    };
-    Ok(base.join("lumen"))
 }
 
 /// Percent-encode a path for a file:// URI (also makes it safe inside '…').

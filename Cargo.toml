@@ -6,8 +6,12 @@ description = "Lightweight live video wallpaper for GNOME"
 
 [dependencies]
 anyhow = "1.0.105"
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
 libmpv2 = { version = "7", default-features = false }
-x11rb = "0.14"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+x11rb = { version = "0.14", features = ["shape"] }
 
 [profile.release]
 lto = true

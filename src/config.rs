@@ -1,0 +1,130 @@
+//! The settings file, `~/.config/lumen/config.toml`.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+use crate::paths;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Video to play.
+    pub video: Option<PathBuf>,
+    /// Play the video's audio track.
+    pub sound: bool,
+    /// 0–100, used when `sound` is on.
+    pub volume: u8,
+    /// Crop to fill the screen (true) or show the whole video (false).
+    pub fill: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            video: None,
+            sound: false,
+            volume: 50,
+            fill: true,
+        }
+    }
+}
+
+impl Config {
+    /// Read the settings file; a missing file means default settings.
+    pub fn load() -> Result<Self> {
+        let path = paths::config_file()?;
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        };
+        let mut config: Self = toml::from_str(&text)
+            .with_context(|| format!("invalid settings in {}", path.display()))?;
+        if config.volume > 100 {
+            bail!(
+                "invalid settings in {}: volume must be 0–100",
+                path.display()
+            );
+        }
+        config.video = config.video.map(paths::expand_home);
+        Ok(config)
+    }
+
+    /// Write the settings file, keeping the explanatory comments.
+    pub fn save(&self) -> Result<()> {
+        let path = paths::config_file()?;
+        std::fs::create_dir_all(path.parent().context("bad config path")?)?;
+
+        let video = match &self.video {
+            Some(v) => format!(
+                "video = {}",
+                toml_string(v.to_str().context("video path is not valid UTF-8")?)
+            ),
+            None => "# video = \"/path/to/video.mp4\"".into(),
+        };
+        let text = format!(
+            "# Lumen settings. After editing, run `lumen reload` to apply them.\n\
+             \n\
+             # Video to play. `lumen set <file>` changes this for you.\n\
+             {video}\n\
+             \n\
+             # Play the video's sound. Off by default: skipping audio saves CPU.\n\
+             sound = {}\n\
+             \n\
+             # Volume from 0 to 100, used when sound is on.\n\
+             volume = {}\n\
+             \n\
+             # true: crop the video to fill the screen.\n\
+             # false: show the whole video, with black bars if the shape doesn't match.\n\
+             fill = {}\n",
+            self.sound, self.volume, self.fill
+        );
+
+        // Write to a temp file and rename, so a crash never leaves half a file.
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+}
+
+/// A TOML basic string literal.
+fn toml_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_text_parses_back() {
+        let cfg = Config {
+            video: Some(PathBuf::from("/home/me/My \"Videos\"/a\\b.mp4")),
+            sound: true,
+            volume: 70,
+            fill: false,
+        };
+        let video = toml_string(cfg.video.as_ref().unwrap().to_str().unwrap());
+        let text = format!("video = {video}\nsound = true\nvolume = 70\nfill = false\n");
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
+    }
+
+    #[test]
+    fn missing_keys_use_defaults() {
+        assert_eq!(toml::from_str::<Config>("").unwrap(), Config::default());
+    }
+}
