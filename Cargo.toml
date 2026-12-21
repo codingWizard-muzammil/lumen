@@ -1,0 +1,16 @@
+[package]
+name = "lumen"
+version = "0.1.0"
+edition = "2024"
+description = "Lightweight live video wallpaper for GNOME"
+
+[dependencies]
+anyhow = "1.0.105"
+libmpv2 = { version = "7", default-features = false }
+x11rb = "0.14"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
