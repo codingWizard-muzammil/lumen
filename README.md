@@ -84,13 +84,29 @@ sudo apt install libmpv-dev mpv
 sudo apt install intel-media-va-driver-non-free
 ```
 
-## Build
+## Install
 
 ```sh
 cargo build --release
+./target/release/lumen install
 ```
 
-The binary is `target/release/lumen` (about 1 MB).
+`lumen install` sets Lumen up for your user, so it no longer needs this
+folder:
+
+- copies the `lumen` command to `~/.local/bin`
+- installs the helper extension (it is built into the binary) and turns it on
+- starts Lumen when you log in
+
+Log out and back in once afterwards, so GNOME Shell loads the extension (and
+picks up `~/.local/bin` if it didn't exist before). The binary is one file of
+about 1 MB, so you can also copy it to another computer that has libmpv and
+run `lumen install` there.
+
+To update, build again and run `./target/release/lumen install` again. It
+keeps your settings, and keeps start at login off if you turned it off.
+`lumen uninstall` stops Lumen and removes what `install` added, but keeps
+your settings in `~/.config/lumen`.
 
 ## Usage
 
@@ -104,6 +120,8 @@ lumen set                           # show all settings (see below to change the
 lumen monitors                      # list the monitors and their numbers
 lumen config                        # print the settings file's path
 lumen reload                        # apply changes made to the settings file
+lumen install                       # install for your user (see Install)
+lumen uninstall
 ```
 
 Lumen runs in the background and keeps playing after you close the terminal.
@@ -123,6 +141,7 @@ lumen set sound on            # off skips the audio track, which saves CPU
 lumen set volume 70           # 0–100, used when sound is on
 lumen set fill off            # on: crop to fill the screen, off: whole video
 lumen set monitors 2          # play on monitor 2 only; `all` for every monitor
+lumen set login off           # on: start Lumen when you log in
 ```
 
 Or edit the settings file, `~/.config/lumen/config.toml`:
@@ -139,6 +158,9 @@ monitors = []   # monitors that play the video, such as [1, 2]; [] = all
 ```
 
 Run `lumen reload` after editing. Settings apply without restarting the video.
+
+Start at login isn't in this file. It is `~/.config/autostart/lumen.desktop`,
+so GNOME Tweaks' startup apps list shows it too.
 
 ### Monitors
 
@@ -165,8 +187,8 @@ $ lumen set monitors 1 2      # or: lumen set monitors all
   costs a little more memory and CPU. The sound, if it's on, plays once.
 - `lumen status` shows what each monitor is doing.
 - The helper extension must be this version or newer, because older ones
-  number the monitors differently. Copy it again (see
-  [Pause when hidden](#pause-when-hidden)), then log out and back in.
+  number the monitors differently. Run `lumen install` again, then log out
+  and back in.
 
 ### Pause on battery
 
@@ -193,15 +215,12 @@ you can:
 Lumen can't see Wayland windows by itself, so the extension watches them from
 inside GNOME Shell and tells Lumen when the wallpaper is hidden or shown. It
 only reports: the video still plays in Lumen, so a problem in Lumen can't take
-GNOME Shell down. Install it once:
-
-```sh
-cp -r extension/lumen@lumen-wallpaper ~/.local/share/gnome-shell/extensions/
-# Log out and back in, so GNOME Shell finds the new extension. Then:
-gnome-extensions enable lumen@lumen-wallpaper
-```
-
-It works with GNOME 45 and newer. Turn the pause off or on with
+GNOME Shell down. `lumen install` installs and turns it on; log out and back
+in once so GNOME Shell loads it. You don't need the Extension Manager app or
+anything else: GNOME Shell loads extensions from that folder by itself. If
+you turned off all user extensions (the main switch in the Extensions app),
+`lumen install` says so, and the extension won't run until you turn them
+back on. It works with GNOME 45 and newer. Turn the pause off or on with
 `lumen set hidden off` and `lumen set hidden on`.
 
 Some apps don't really hide the wallpaper, such as a transparent terminal.
@@ -265,5 +284,10 @@ maximized: org.gnome.Terminal (plays behind)
   Lumen pauses a monitor's video if that monitor has such a window from an
   app that isn't in `play_behind`. When Lumen starts, the extension sees its
   socket appear and sends the current state.
+- **Install:** the helper extension's files are built into the binary.
+  `lumen install` copies the binary to `~/.local/bin`, writes the extension to
+  `~/.local/share/gnome-shell/extensions/`, adds it to GNOME's
+  `enabled-extensions` list, and writes `~/.config/autostart/lumen.desktop`,
+  which runs `lumen start` at login.
 - **Control:** the `lumen` commands talk to the running wallpaper over a Unix
   socket at `$XDG_RUNTIME_DIR/lumen.sock`

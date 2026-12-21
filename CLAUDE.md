@@ -32,13 +32,15 @@ There is no CI. Keep `cargo clippy` free of warnings.
 | `power.rs` | `on_battery()` reads `/sys/class/power_supply`. It ignores peripheral batteries (`scope=Device`) and treats any online non-battery supply (Mains, USB-C) as plugged in. |
 | `cover.rs` | Parses the extension's reports (`covered <monitors> <monitor>:<app>...`, `hidden`, `shown`) and decides whether they hide one monitor's wallpaper, skipping apps in `play_behind`. Report monitors count from 0, left to right. |
 | `ipc.rs` | One request line per connection. The reply is `ok <msg>` or `error <msg>`. The socket is `$XDG_RUNTIME_DIR/lumen.sock`. |
+| `install.rs` | `lumen install` / `uninstall` and start at login. Copies the binary to `~/.local/bin`, writes the helper extension (its files are `include_str!`-ed into the binary), adds it to `org.gnome.shell enabled-extensions` with `gsettings`, and writes `~/.config/autostart/lumen.desktop`. Start at login is that file, not a `config.toml` key, so `lumen set login` skips the config. |
 | `paths.rs` | XDG paths, and `~` expansion for settings edited by hand. |
 
 `extension/lumen@lumen-wallpaper/` is the helper GNOME Shell extension (GJS,
 GNOME 45+). It watches windows from inside GNOME Shell and reports the apps of
 maximized and fullscreen windows on the current workspace, or that the screen
 is locked. It numbers monitors left to right, the same as `monitor::number`;
-keep the two in step. It only reports. All decisions, including `play_behind`, stay in
+keep the two in step. It is built into the binary (`install.rs`), so rebuild and run `lumen install`
+to put a changed version in place. It only reports. All decisions, including `play_behind`, stay in
 the daemon. GNOME Shell caches extension code, so after changing it the user
 must log out and back in to load the new version.
 
@@ -90,6 +92,10 @@ Don't do that without asking first. If you need to test end to end:
 - Make a test video with `ffmpeg -f lavfi -i testsrc=...`.
 - To simulate unplugging, build a throwaway copy where `power::on_battery()`
   reads a fake folder. Don't commit that hook.
+- `lumen install` and `uninstall` write to `~/.local`, `~/.config/autostart`
+  and GNOME's extension list. Test them with `HOME` set to a scratch folder
+  (unset the `XDG_*_HOME` variables) and the fake `gsettings`. `uninstall`
+  also sends `stop`, so keep the short test `XDG_RUNTIME_DIR` too.
 - Run `lumen stop` and delete the temp folders when you're done.
 
 The window still shows on screen while the test runs, so tell the user

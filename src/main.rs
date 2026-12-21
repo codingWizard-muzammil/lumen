@@ -2,6 +2,7 @@ mod background;
 mod config;
 mod cover;
 mod daemon;
+mod install;
 mod ipc;
 mod monitor;
 mod paths;
@@ -57,6 +58,11 @@ enum Cmd {
     Reload,
     /// Print the settings file's path (creates it if missing)
     Config,
+    /// Install Lumen for this user: the `lumen` command in ~/.local/bin, the
+    /// helper extension, and start at login
+    Install,
+    /// Remove what `install` added (keeps your settings)
+    Uninstall,
     /// Run the wallpaper in the foreground (used internally by `start`)
     #[command(hide = true)]
     Daemon,
@@ -89,6 +95,8 @@ enum Setting {
         #[arg(required = true, value_name = "NUMBERS|all")]
         which: Vec<String>,
     },
+    /// Start Lumen when you log in
+    Login { switch: Switch },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -147,6 +155,8 @@ fn run(cmd: Cmd) -> Result<()> {
             }
         },
         Cmd::Monitors => list_monitors(),
+        Cmd::Install => install::install(),
+        Cmd::Uninstall => install::uninstall(),
         Cmd::Config => {
             let path = paths::config_file()?;
             if !path.exists() {
@@ -160,6 +170,12 @@ fn run(cmd: Cmd) -> Result<()> {
 
 /// Save one setting, then apply it if Lumen is running.
 fn set(setting: Setting) -> Result<()> {
+    // Start at login is a desktop file, not part of the settings file.
+    if let Setting::Login { switch } = setting {
+        install::set_login(switch.on())?;
+        println!("login: {}", on_off(switch.on()));
+        return Ok(());
+    }
     let mut config = Config::load()?;
     let changed = match setting {
         Setting::Video { path } => {
@@ -205,6 +221,7 @@ fn set(setting: Setting) -> Result<()> {
             config.monitors = parse_monitors(&which)?;
             format!("monitors: {}", monitor::list(&config.monitors))
         }
+        Setting::Login { .. } => unreachable!("handled above"),
     };
     config.save()?;
     if let Some(reply) = ipc::request("reload")? {
@@ -230,6 +247,7 @@ fn show_settings(config: &Config) {
     println!("volume:      {}", config.volume);
     println!("fill:        {}", on_off(config.fill));
     println!("monitors:    {}", monitor::list(&config.monitors));
+    println!("login:       {}", on_off(install::login_enabled()));
 }
 
 /// `all`, or monitor numbers from 1. Empty means all.

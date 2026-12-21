@@ -52,3 +52,20 @@ pub fn expand_home(path: PathBuf) -> PathBuf {
         Err(_) => path,
     }
 }
+
+/// `~/.local/bin/`, where `lumen install` puts the binary.
+pub fn bin_dir() -> Result<PathBuf> {
+    Ok(home()?.join(".local/bin"))
+}
+
+/// `~/.local/share/gnome-shell/extensions/<uuid>/`
+pub fn extension_dir(uuid: &str) -> Result<PathBuf> {
+    Ok(xdg("XDG_DATA_HOME", ".local/share")?
+        .join("gnome-shell/extensions")
+        .join(uuid))
+}
+
+/// `~/.config/autostart/lumen.desktop`: starts Lumen at login.
+pub fn autostart_file() -> Result<PathBuf> {
+    Ok(xdg("XDG_CONFIG_HOME", ".config")?.join("autostart/lumen.desktop"))
+}
