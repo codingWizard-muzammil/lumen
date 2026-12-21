@@ -28,8 +28,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Play a video as the wallpaper (starts Lumen if needed) and remember it
-    Set { video: PathBuf },
+    /// Change a setting and apply it now (shows all settings without one)
+    #[command(
+        subcommand_value_name = "SETTING",
+        subcommand_help_heading = "Settings"
+    )]
+    Set {
+        #[command(subcommand)]
+        setting: Option<Setting>,
+    },
     /// Start Lumen with the saved video
     Start,
     /// Stop Lumen
@@ -44,8 +51,6 @@ enum Cmd {
     Status,
     /// Apply changes made to the settings file
     Reload,
-    /// Turn pausing on battery on or off (shows the setting without an argument)
-    Battery { setting: Option<Switch> },
     /// Print the settings file's path (creates it if missing)
     Config,
     /// Run the wallpaper in the foreground (used internally by `start`)
@@ -53,10 +58,37 @@ enum Cmd {
     Daemon,
 }
 
+#[derive(Subcommand)]
+enum Setting {
+    /// Play a video as the wallpaper (starts Lumen if needed)
+    Video { path: PathBuf },
+    /// Pause while the laptop runs on battery
+    Battery { switch: Switch },
+    /// Play the video's sound (off skips the audio track, which saves CPU)
+    Sound { switch: Switch },
+    /// Volume from 0 to 100, used when sound is on
+    Volume {
+        #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
+        level: u8,
+    },
+    /// On: crop the video to fill the screen. Off: show the whole video
+    Fill { switch: Switch },
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Switch {
     On,
     Off,
+}
+
+impl Switch {
+    fn on(self) -> bool {
+        matches!(self, Switch::On)
+    }
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }
 
 fn main() -> ExitCode {
@@ -72,21 +104,13 @@ fn main() -> ExitCode {
 fn run(cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Daemon => daemon::run(),
-        Cmd::Set { video } => {
-            let video = video
-                .canonicalize()
-                .with_context(|| format!("cannot find {}", video.display()))?;
-            if !video.is_file() {
-                bail!("not a file: {}", video.display());
-            }
-            let mut config = Config::load()?;
-            config.video = Some(video);
-            config.save()?;
-            match ipc::request("reload")? {
-                Some(reply) => print_reply(&reply),
-                None => start(),
-            }
+        Cmd::Set { setting: None } => {
+            show_settings(&Config::load()?);
+            Ok(())
         }
+        Cmd::Set {
+            setting: Some(setting),
+        } => set(setting),
         Cmd::Start => match ipc::request("status")? {
             Some(_) => {
                 println!("Lumen is already running");
@@ -106,23 +130,6 @@ fn run(cmd: Cmd) -> Result<()> {
                 Ok(())
             }
         },
-        Cmd::Battery { setting } => {
-            let mut config = Config::load()?;
-            if let Some(setting) = setting {
-                config.pause_on_battery = matches!(setting, Switch::On);
-                config.save()?;
-                // Apply it now if Lumen is running; otherwise it applies at start.
-                if let Some(reply) = ipc::request("reload")? {
-                    let (kind, msg) = reply.split_once(' ').unwrap_or((&reply, ""));
-                    if kind != "ok" {
-                        bail!("saved, but Lumen could not apply it: {msg}");
-                    }
-                }
-            }
-            let state = if config.pause_on_battery { "on" } else { "off" };
-            println!("pause on battery: {state}");
-            Ok(())
-        }
         Cmd::Config => {
             let path = paths::config_file()?;
             if !path.exists() {
@@ -132,6 +139,65 @@ fn run(cmd: Cmd) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Save one setting, then apply it if Lumen is running.
+fn set(setting: Setting) -> Result<()> {
+    let mut config = Config::load()?;
+    let changed = match setting {
+        Setting::Video { path } => {
+            let video = path
+                .canonicalize()
+                .with_context(|| format!("cannot find {}", path.display()))?;
+            if !video.is_file() {
+                bail!("not a file: {}", video.display());
+            }
+            config.video = Some(video);
+            config.save()?;
+            // Setting a video also starts Lumen.
+            return match ipc::request("reload")? {
+                Some(reply) => print_reply(&reply),
+                None => start(),
+            };
+        }
+        Setting::Battery { switch } => {
+            config.pause_on_battery = switch.on();
+            format!("battery: {}", on_off(switch.on()))
+        }
+        Setting::Sound { switch } => {
+            config.sound = switch.on();
+            format!("sound: {}", on_off(switch.on()))
+        }
+        Setting::Volume { level } => {
+            config.volume = level;
+            format!("volume: {level}")
+        }
+        Setting::Fill { switch } => {
+            config.fill = switch.on();
+            format!("fill: {}", on_off(switch.on()))
+        }
+    };
+    config.save()?;
+    if let Some(reply) = ipc::request("reload")? {
+        let (kind, msg) = reply.split_once(' ').unwrap_or((&reply, ""));
+        if kind != "ok" {
+            bail!("saved, but Lumen could not apply it: {msg}");
+        }
+    }
+    println!("{changed}");
+    Ok(())
+}
+
+fn show_settings(config: &Config) {
+    let video = config
+        .video
+        .as_deref()
+        .map_or("(none)".into(), |v| v.display().to_string());
+    println!("video:   {video}");
+    println!("battery: {}", on_off(config.pause_on_battery));
+    println!("sound:   {}", on_off(config.sound));
+    println!("volume:  {}", config.volume);
+    println!("fill:    {}", on_off(config.fill));
 }
 
 fn send(request: &str) -> Result<()> {
@@ -158,7 +224,7 @@ fn print_reply(reply: &str) -> Result<()> {
 fn start() -> Result<()> {
     Config::load()?
         .video
-        .context("no video set; run `lumen set <video>`")?;
+        .context("no video set; run `lumen set video <file>`")?;
 
     let log_path = paths::log_file()?;
     std::fs::create_dir_all(paths::cache_dir()?)?;

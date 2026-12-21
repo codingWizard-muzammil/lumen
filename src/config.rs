@@ -70,21 +70,23 @@ impl Config {
         let text = format!(
             "# Lumen settings. After editing, run `lumen reload` to apply them.\n\
              \n\
-             # Video to play. `lumen set <file>` changes this for you.\n\
+             # Video to play. `lumen set video <file>` changes this for you.\n\
              {video}\n\
              \n\
              # Play the video's sound. Off by default: skipping audio saves CPU.\n\
+             # `lumen set sound on` / `lumen set sound off`\n\
              sound = {}\n\
              \n\
-             # Volume from 0 to 100, used when sound is on.\n\
+             # Volume from 0 to 100, used when sound is on. `lumen set volume 70`\n\
              volume = {}\n\
              \n\
              # true: crop the video to fill the screen.\n\
              # false: show the whole video, with black bars if the shape doesn't match.\n\
+             # `lumen set fill on` / `lumen set fill off`\n\
              fill = {}\n\
              \n\
              # Pause while the laptop runs on battery and resume when it is plugged in.\n\
-             # `lumen battery on` / `lumen battery off` changes this for you.\n\
+             # `lumen set battery on` / `lumen set battery off`\n\
              pause_on_battery = {}\n",
             self.sound, self.volume, self.fill, self.pause_on_battery
         );

@@ -94,15 +94,14 @@ The binary is `target/release/lumen` (about 1 MB).
 ## Usage
 
 ```sh
-lumen set ~/Videos/rain.mp4   # play a video and remember it (starts Lumen if needed)
-lumen start                   # start with the saved video
+lumen set video ~/Videos/rain.mp4   # play a video and remember it (starts Lumen if needed)
+lumen start                         # start with the saved video
 lumen stop
-lumen pause                   # also: resume, toggle
-lumen status                  # "playing /path/to/video.mp4" or "not running"
-lumen config                  # print the settings file's path
-lumen reload                  # apply changes made to the settings file
-lumen battery off             # keep playing on battery (`on` turns pausing back on)
-lumen battery                 # show whether pausing on battery is on
+lumen pause                         # also: resume, toggle
+lumen status                        # "playing /path/to/video.mp4" or "not running"
+lumen set                           # show all settings (see below to change them)
+lumen config                        # print the settings file's path
+lumen reload                        # apply changes made to the settings file
 ```
 
 Lumen runs in the background and keeps playing after you close the terminal.
@@ -110,7 +109,18 @@ Its log is at `~/.cache/lumen/lumen.log`.
 
 ## Settings
 
-`~/.config/lumen/config.toml`:
+Change any setting with `lumen set`. It is saved and applied straight away:
+
+```sh
+lumen set                     # show all settings
+lumen set video ~/Videos/rain.mp4
+lumen set battery off         # on: pause while on battery
+lumen set sound on            # off skips the audio track, which saves CPU
+lumen set volume 70           # 0–100, used when sound is on
+lumen set fill off            # on: crop to fill the screen, off: whole video
+```
+
+Or edit the settings file, `~/.config/lumen/config.toml`:
 
 ```toml
 video = "/home/you/Videos/rain.mp4"
@@ -126,8 +136,8 @@ Run `lumen reload` after editing. Settings apply without restarting the video.
 
 On by default. When you unplug the charger, Lumen pauses the video, and it
 resumes when you plug the charger back in. Desktops without a battery are
-never paused. Turn it off or on at any time with `lumen battery off` and
-`lumen battery on`, or by editing `pause_on_battery`. Either way it applies
+never paused. Turn it off or on at any time with `lumen set battery off` and
+`lumen set battery on`, or by editing `pause_on_battery`. Either way it applies
 straight away.
 
 - A video you paused yourself with `lumen pause` stays paused when you plug in.

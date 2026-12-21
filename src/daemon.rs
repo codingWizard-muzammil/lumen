@@ -297,7 +297,7 @@ fn checked_video(config: &Config) -> Result<PathBuf> {
     let video = config
         .video
         .clone()
-        .context("no video set; run `lumen set <video>`")?;
+        .context("no video set; run `lumen set video <file>`")?;
     if !video.is_file() {
         bail!("video not found: {}", video.display());
     }
