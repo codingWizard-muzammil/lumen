@@ -77,19 +77,34 @@ whether it runs on GNOME with Wayland.
 
 ## Requirements
 
-- GNOME on Wayland with XWayland (the default on Ubuntu), or GNOME on X11
-- libmpv and its development files
-- Rust (stable)
+- Linux with GNOME on Wayland with XWayland (the default on Ubuntu), or GNOME
+  on X11. Lumen doesn't run on Windows or macOS.
+- For the download: a system at least as new as Ubuntu 24.04 (Fedora 40,
+  Debian 13, Arch). It brings its own libmpv, so you don't need to install it.
+- To build it yourself: libmpv and its development files, and Rust (stable)
+
+For GPU decoding on Intel, install the VA-API driver:
 
 ```sh
-sudo apt install libmpv-dev mpv
-# For GPU decoding on Intel:
 sudo apt install intel-media-va-driver-non-free
 ```
 
 ## Install
 
+Run this in a terminal (as yourself, without `sudo`):
+
 ```sh
+curl -fsSL https://raw.githubusercontent.com/codingWizard-muzammil/lumen/master/install.sh | sh
+```
+
+It downloads the latest version from the
+[releases page](https://github.com/codingWizard-muzammil/lumen/releases) and
+runs `lumen install` for you. Run it again to update.
+
+Or build it yourself:
+
+```sh
+sudo apt install libmpv-dev mpv
 cargo build --release
 ./target/release/lumen install
 ```
@@ -97,17 +112,19 @@ cargo build --release
 `lumen install` sets Lumen up for your user, so it no longer needs this
 folder:
 
-- copies the `lumen` command to `~/.local/bin`
+- copies the `lumen` command to `~/.local/bin`, and the download's libraries
+  to `~/.local/lib/lumen`
 - installs the helper extension (it is built into the binary) and turns it on
 - adds Lumen to your apps, which opens the [Lumen window](#the-lumen-window)
 - starts Lumen when you log in
 
 Log out and back in once afterwards, so GNOME Shell loads the extension (and
-picks up `~/.local/bin` if it didn't exist before). The binary is one file of
-about 1 MB, so you can also copy it to another computer that has libmpv and
-run `lumen install` there.
+picks up `~/.local/bin` if it didn't exist before). A binary you build
+yourself is one file of about 1 MB, so you can also copy it to another
+computer that has libmpv and run `lumen install` there.
 
-To update, build again and run `./target/release/lumen install` again. It
+To update, run the install command again (or build the new version and run
+its `lumen install`). It
 keeps your settings, and keeps start at login off if you turned it off.
 `lumen uninstall` stops Lumen and removes what `install` added, but keeps
 your settings in `~/.config/lumen`.

@@ -15,6 +15,17 @@ cargo test                     # unit tests (config parsing, power detection)
 cargo fmt && cargo clippy --all-targets
 ```
 
+`scripts/package.sh` makes the release download,
+`dist/lumen-<version>-<arch>-linux.tar.gz`: the binary plus libmpv and the
+libraries it needs in `lib/`, minus the ones every GNOME desktop has (the
+`system_libs` list). It needs `patchelf`. It sets each file's RUNPATH so the
+binary finds `lib/` beside it or `../lib/lumen`, which is where `lumen install`
+copies them (`paths::lib_dir`). Build it on Ubuntu 24.04: the download needs at
+least the glibc it was built with. `install.sh` (at the top of the repo) is
+the one-line install for users: it finds the latest GitHub release's
+`*-x86_64-linux.tar.gz` through the GitHub API and runs its `lumen install`,
+so keep that file name pattern.
+
 System deps: `libmpv-dev`. The code uses Rust edition 2024 (let-chains, etc.).
 There is no CI. Keep `cargo clippy` free of warnings.
 

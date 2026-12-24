@@ -31,6 +31,15 @@ const ICON: &str = include_str!("../ui/lumen.svg");
 /// `lumen install`
 pub fn install() -> Result<()> {
     let first_time = !installed_binary()?.exists();
+    // The libraries first, so the new binary finds them once it is in place.
+    match install_libs()? {
+        Libs::Installed(dir) => println!("installed its libraries in {}", dir.display()),
+        Libs::Removed(dir) => println!(
+            "removed {} (this build uses the system's libmpv)",
+            dir.display()
+        ),
+        Libs::Unchanged => {}
+    }
     let (bin, bin_changed) = install_binary()?;
     if bin_changed {
         println!("installed {}", bin.display());
@@ -111,6 +120,11 @@ pub fn uninstall() -> Result<()> {
         fs::remove_file(&bin).with_context(|| format!("cannot remove {}", bin.display()))?;
         println!("removed {}", bin.display());
     }
+    let libs = paths::lib_dir()?;
+    if libs.exists() {
+        fs::remove_dir_all(&libs).with_context(|| format!("cannot remove {}", libs.display()))?;
+        println!("removed {}", libs.display());
+    }
     println!(
         "kept your settings in {}",
         paths::config_file()?
@@ -185,6 +199,68 @@ fn install_binary() -> Result<(PathBuf, bool)> {
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
     fs::rename(&tmp, &dst)?;
     Ok((dst, true))
+}
+
+enum Libs {
+    Installed(PathBuf),
+    Removed(PathBuf),
+    Unchanged,
+}
+
+/// A release download keeps libmpv and the libraries it needs in `lib/`
+/// beside the binary (see `scripts/package.sh`). Copy them to
+/// `~/.local/lib/lumen`, where the installed binary looks for them. A build
+/// from source uses the system's libmpv, so it removes any copied before.
+fn install_libs() -> Result<Libs> {
+    let exe = std::env::current_exe().context("cannot find this program's file")?;
+    let src = exe.parent().unwrap_or(Path::new("/")).join("lib");
+    let dst = paths::lib_dir()?;
+    if !src.is_dir() {
+        // Running the installed binary keeps the libraries it uses.
+        let installed = fs::canonicalize(installed_binary()?).ok();
+        if fs::canonicalize(&exe).ok() == installed || !dst.exists() {
+            return Ok(Libs::Unchanged);
+        }
+        fs::remove_dir_all(&dst).with_context(|| format!("cannot remove {}", dst.display()))?;
+        return Ok(Libs::Removed(dst));
+    }
+    if same_files(&src, &dst) {
+        return Ok(Libs::Unchanged);
+    }
+    // Copy beside it and swap: a running Lumen keeps the old files it loaded.
+    let tmp = dst.with_extension("new");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+    for entry in fs::read_dir(&src)? {
+        let path = entry?.path();
+        if let Some(name) = path.file_name() {
+            fs::copy(&path, tmp.join(name))
+                .with_context(|| format!("cannot copy {}", path.display()))?;
+        }
+    }
+    if dst.exists() {
+        fs::remove_dir_all(&dst).with_context(|| format!("cannot remove {}", dst.display()))?;
+    }
+    fs::rename(&tmp, &dst)?;
+    Ok(Libs::Installed(dst))
+}
+
+/// Whether two folders hold the same files with the same contents.
+fn same_files(a: &Path, b: &Path) -> bool {
+    let list = |dir: &Path| -> Option<Vec<PathBuf>> {
+        let mut names: Vec<PathBuf> = fs::read_dir(dir)
+            .ok()?
+            .filter_map(|e| e.ok().map(|e| PathBuf::from(e.file_name())))
+            .collect();
+        names.sort();
+        Some(names)
+    };
+    match (list(a), list(b)) {
+        (Some(x), Some(y)) if x == y => x
+            .iter()
+            .all(|name| fs::read(a.join(name)).ok() == fs::read(b.join(name)).ok()),
+        _ => false,
+    }
 }
 
 /// Write the helper extension's files. Says whether anything changed.

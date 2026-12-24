@@ -58,6 +58,14 @@ pub fn bin_dir() -> Result<PathBuf> {
     Ok(home()?.join(".local/bin"))
 }
 
+/// `~/.local/lib/lumen/`, where `lumen install` puts the libraries that come
+/// with a release download. The download's binary looks in `../lib/lumen`
+/// from its own folder (see `scripts/package.sh`), so keep this beside
+/// `bin_dir()`.
+pub fn lib_dir() -> Result<PathBuf> {
+    Ok(home()?.join(".local/lib/lumen"))
+}
+
 /// `~/.local/share/gnome-shell/extensions/<uuid>/`
 pub fn extension_dir(uuid: &str) -> Result<PathBuf> {
     Ok(xdg("XDG_DATA_HOME", ".local/share")?
