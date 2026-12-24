@@ -8,6 +8,7 @@ mod monitor;
 mod paths;
 mod player;
 mod power;
+mod ui;
 mod window;
 
 use std::fs::File;
@@ -63,9 +64,17 @@ enum Cmd {
     Install,
     /// Remove what `install` added (keeps your settings)
     Uninstall,
+    /// Open the Lumen window: choose a video and change the settings
+    Ui,
     /// Run the wallpaper in the foreground (used internally by `start`)
     #[command(hide = true)]
     Daemon,
+    /// Print what the Lumen window shows, as JSON (used by `ui`)
+    #[command(hide = true)]
+    UiState,
+    /// Print the path of a small picture of a video (used by `ui`)
+    #[command(hide = true)]
+    Thumbnail { video: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -128,6 +137,9 @@ fn main() -> ExitCode {
 fn run(cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Daemon => daemon::run(),
+        Cmd::Ui => ui::run(),
+        Cmd::UiState => ui::print_state(),
+        Cmd::Thumbnail { video } => ui::print_thumbnail(&video),
         Cmd::Set { setting: None } => {
             show_settings(&Config::load()?);
             Ok(())

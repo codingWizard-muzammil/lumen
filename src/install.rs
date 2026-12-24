@@ -1,6 +1,6 @@
 //! Install Lumen for the current user, so it runs without the source folder:
-//! the binary in `~/.local/bin`, the helper extension (built into the binary)
-//! and start at login.
+//! the binary in `~/.local/bin`, the helper extension (built into the binary),
+//! the Lumen window in the app grid, and start at login.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -9,7 +9,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::{ipc, paths};
+use crate::{ipc, paths, ui};
 
 const EXTENSION_UUID: &str = "lumen@lumen-wallpaper";
 
@@ -24,6 +24,9 @@ const EXTENSION_FILES: [(&str, &str); 2] = [
         include_str!("../extension/lumen@lumen-wallpaper/metadata.json"),
     ),
 ];
+
+/// The app grid icon, built into the binary.
+const ICON: &str = include_str!("../ui/lumen.svg");
 
 /// `lumen install`
 pub fn install() -> Result<()> {
@@ -54,6 +57,10 @@ pub fn install() -> Result<()> {
         println!("  GNOME has all user extensions turned off, so the extension won't run.");
         println!("  Turn them on with the Extensions app, or run:");
         println!("  gsettings set org.gnome.shell disable-user-extensions false");
+    }
+
+    if write_app_entry(&bin)? {
+        println!("added Lumen to your apps (it opens the Lumen window)");
     }
 
     // Turn start at login on the first time only, so an update keeps `off`.
@@ -91,6 +98,13 @@ pub fn uninstall() -> Result<()> {
         fs::remove_dir_all(&ext).with_context(|| format!("cannot remove {}", ext.display()))?;
         println!("removed the helper extension");
     }
+
+    let entry = paths::app_entry_file(ui::APP_ID)?;
+    if entry.exists() {
+        fs::remove_file(&entry).with_context(|| format!("cannot remove {}", entry.display()))?;
+        println!("removed Lumen from your apps");
+    }
+    let _ = fs::remove_file(paths::app_icon_file(ui::APP_ID)?);
 
     let bin = installed_binary()?;
     if bin.exists() {
@@ -176,17 +190,47 @@ fn install_binary() -> Result<(PathBuf, bool)> {
 /// Write the helper extension's files. Says whether anything changed.
 fn write_extension() -> Result<bool> {
     let dir = paths::extension_dir(EXTENSION_UUID)?;
-    fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let mut changed = false;
     for (name, text) in EXTENSION_FILES {
-        let path = dir.join(name);
-        if fs::read_to_string(&path).is_ok_and(|old| old == text) {
-            continue;
-        }
-        fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
-        changed = true;
+        changed |= write_if_changed(&dir.join(name), text)?;
     }
     Ok(changed)
+}
+
+/// Put the Lumen window in the app grid: a desktop file named after the app
+/// ID, which runs `lumen ui`, and its icon. Says whether anything changed.
+fn write_app_entry(bin: &Path) -> Result<bool> {
+    let entry = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Lumen\n\
+         GenericName=Video Wallpaper\n\
+         Comment=Choose your live video wallpaper and change its settings\n\
+         Exec={} ui\n\
+         Icon={}\n\
+         Terminal=false\n\
+         Categories=GTK;GNOME;Settings;DesktopSettings;\n\
+         Keywords=wallpaper;background;video;live;animated;\n\
+         StartupNotify=true\n",
+        exec_arg(bin),
+        ui::APP_ID
+    );
+    let icon = write_if_changed(&paths::app_icon_file(ui::APP_ID)?, ICON)?;
+    let entry = write_if_changed(&paths::app_entry_file(ui::APP_ID)?, &entry)?;
+    Ok(icon || entry)
+}
+
+/// Write `text` to `path`, creating its folder, unless it is there already.
+/// Says whether it wrote anything.
+fn write_if_changed(path: &Path, text: &str) -> Result<bool> {
+    if fs::read_to_string(path).is_ok_and(|old| old == text) {
+        return Ok(false);
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(true)
 }
 
 /// Add the extension to GNOME's enabled list, or take it out. Unlike

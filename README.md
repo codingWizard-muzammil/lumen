@@ -3,8 +3,11 @@
 A lightweight live video wallpaper for GNOME, written in Rust.
 
 Lumen plays a looping video behind your desktop using [libmpv](https://mpv.io/)
-with GPU video decoding. It is one small program with no Python, Flatpak or
-GTK. It starts in about 0.3 seconds and uses about 90 MB of memory.
+with GPU video decoding. The wallpaper is one small program with no Python,
+Flatpak or GTK. It starts in about 0.3 seconds and uses about 90 MB of memory.
+The [Lumen window](#the-lumen-window), where you pick a video and change the
+settings, is a separate GTK 4 app (run by GNOME's own GJS) that runs only while
+it is open.
 
 ## Benchmarks
 
@@ -96,6 +99,7 @@ folder:
 
 - copies the `lumen` command to `~/.local/bin`
 - installs the helper extension (it is built into the binary) and turns it on
+- adds Lumen to your apps, which opens the [Lumen window](#the-lumen-window)
 - starts Lumen when you log in
 
 Log out and back in once afterwards, so GNOME Shell loads the extension (and
@@ -108,9 +112,33 @@ keeps your settings, and keeps start at login off if you turned it off.
 `lumen uninstall` stops Lumen and removes what `install` added, but keeps
 your settings in `~/.config/lumen`.
 
+## The Lumen window
+
+Open Lumen from your apps, or run `lumen ui`. It has its own dark look,
+whatever your GTK theme is. Your videos fill the window, and the sidebar on
+the right shows the wallpaper and every setting, so nothing hides in a menu.
+
+- **Library:** the videos in your Videos folder and the folders in it, newest
+  first, with a picture of each. Click one to make it your wallpaper. Search
+  them by name (Ctrl+F), or show one folder with the buttons next to the
+  title. **Open Video…** (Ctrl+O) plays a video from anywhere, and you can
+  also drop a video file on the window.
+- **Sidebar:** the wallpaper and what Lumen is doing right now, such as
+  `Paused (on battery)`, with Pause/Resume and Start/Stop. Below it: sound,
+  volume and fill; pause on battery and when hidden; the apps to keep playing
+  behind (apps that are maximized right now are offered with one click); the
+  monitors (with more than one); and start at login.
+- **Menu:** open the settings file or the log, and About.
+
+Changes apply straight away. The window keeps up with changes made elsewhere,
+such as `lumen set` in a terminal or unplugging the charger. Closing it
+doesn't stop the wallpaper. It needs GJS and GTK 4.10 or newer, which come
+with GNOME 45 and newer.
+
 ## Usage
 
 ```sh
+lumen ui                            # open the Lumen window
 lumen set video ~/Videos/rain.mp4   # play a video and remember it (starts Lumen if needed)
 lumen start                         # start with the saved video
 lumen stop
@@ -284,10 +312,18 @@ maximized: org.gnome.Terminal (plays behind)
   Lumen pauses a monitor's video if that monitor has such a window from an
   app that isn't in `play_behind`. When Lumen starts, the extension sees its
   socket appear and sends the current state.
+- **Lumen window:** `lumen ui` runs a GJS script that is built into the
+  binary, so the wallpaper itself never loads GTK. The window decides nothing
+  by itself. It reads the settings and the state with a hidden
+  `lumen ui-state` command every 2 seconds, and changes them by running
+  `lumen set`, `lumen pause` and the other commands. The pictures of your
+  videos come from `lumen thumbnail`, which uses libmpv to save one frame
+  without opening a window, and are cached in `~/.cache/lumen/thumbnails/`.
 - **Install:** the helper extension's files are built into the binary.
   `lumen install` copies the binary to `~/.local/bin`, writes the extension to
   `~/.local/share/gnome-shell/extensions/`, adds it to GNOME's
   `enabled-extensions` list, and writes `~/.config/autostart/lumen.desktop`,
-  which runs `lumen start` at login.
+  which runs `lumen start` at login. It adds the Lumen window to your apps
+  with a desktop file and an icon in `~/.local/share`.
 - **Control:** the `lumen` commands talk to the running wallpaper over a Unix
   socket at `$XDG_RUNTIME_DIR/lumen.sock`

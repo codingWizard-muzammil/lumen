@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="18" x2="0" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3b2d8f"/>
+      <stop offset="0.55" stop-color="#c2508f"/>
+      <stop offset="1" stop-color="#f6a65a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="64" cy="74" r="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff2cf" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#fff2cf" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="screen">
+      <rect x="10" y="18" width="108" height="84" rx="14"/>
+    </clipPath>
+  </defs>
+  <rect x="10" y="22" width="108" height="84" rx="14" fill="#1c1838"/>
+  <g clip-path="url(#screen)">
+    <rect x="10" y="18" width="108" height="84" fill="url(#sky)"/>
+    <circle cx="64" cy="74" r="44" fill="url(#glow)"/>
+    <circle cx="64" cy="74" r="17" fill="#ffe9b3"/>
+    <path d="M10 78 C 32 70 48 86 70 78 S 102 70 118 76 V 102 H 10 Z" fill="#2c205e" opacity="0.88"/>
+    <path d="M10 90 C 34 82 56 98 80 90 S 108 84 118 88 V 102 H 10 Z" fill="#18123c"/>
+  </g>
+  <path d="M56 31 L 74 41 L 56 51 Z" fill="#ffffff" opacity="0.9" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
+</svg>

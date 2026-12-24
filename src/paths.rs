@@ -65,6 +65,21 @@ pub fn extension_dir(uuid: &str) -> Result<PathBuf> {
         .join(uuid))
 }
 
+/// `~/.local/share/applications/<app id>.desktop`: the Lumen window in the
+/// app grid.
+pub fn app_entry_file(app_id: &str) -> Result<PathBuf> {
+    Ok(xdg("XDG_DATA_HOME", ".local/share")?
+        .join("applications")
+        .join(format!("{app_id}.desktop")))
+}
+
+/// `~/.local/share/icons/hicolor/scalable/apps/<app id>.svg`
+pub fn app_icon_file(app_id: &str) -> Result<PathBuf> {
+    Ok(xdg("XDG_DATA_HOME", ".local/share")?
+        .join("icons/hicolor/scalable/apps")
+        .join(format!("{app_id}.svg")))
+}
+
 /// `~/.config/autostart/lumen.desktop`: starts Lumen at login.
 pub fn autostart_file() -> Result<PathBuf> {
     Ok(xdg("XDG_CONFIG_HOME", ".config")?.join("autostart/lumen.desktop"))

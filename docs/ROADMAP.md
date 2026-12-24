@@ -1,11 +1,12 @@
 # Roadmap
 
-- [x] Video wallpaper with GPU decoding
-- [x] Still frame for the Activities overview
-- [x] Commands and a settings file
-- [x] Start at login
-- [x] Pause on battery
-- [x] Install the `lumen` command and the helper extension (`lumen install`)
-- [x] One window per monitor, with a choice of monitors and a pause for each
-- [x] Pause when a window is maximized or fullscreen (needs a small GNOME Shell
-      helper extension)
+- [X] Video wallpaper with GPU decoding
+- [X] Still frame for the Activities overview
+- [X] Commands and a settings file
+- [X] Start at login
+- [X] Pause on battery
+- [X] Install the `lumen` command and the helper extension (`lumen install`)
+- [X] One window per monitor, with a choice of monitors and a pause for each
+- [X] Pause when a window is maximized or fullscreen (needs a small GNOME Shell
+  helper extension)
+- [X] The Lumen window: choose a video and change the settings (`lumen ui`)

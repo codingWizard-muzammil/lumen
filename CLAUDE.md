@@ -32,8 +32,20 @@ There is no CI. Keep `cargo clippy` free of warnings.
 | `power.rs` | `on_battery()` reads `/sys/class/power_supply`. It ignores peripheral batteries (`scope=Device`) and treats any online non-battery supply (Mains, USB-C) as plugged in. |
 | `cover.rs` | Parses the extension's reports (`covered <monitors> <monitor>:<app>...`, `hidden`, `shown`) and decides whether they hide one monitor's wallpaper, skipping apps in `play_behind`. Report monitors count from 0, left to right. |
 | `ipc.rs` | One request line per connection. The reply is `ok <msg>` or `error <msg>`. The socket is `$XDG_RUNTIME_DIR/lumen.sock`. |
-| `install.rs` | `lumen install` / `uninstall` and start at login. Copies the binary to `~/.local/bin`, writes the helper extension (its files are `include_str!`-ed into the binary), adds it to `org.gnome.shell enabled-extensions` with `gsettings`, and writes `~/.config/autostart/lumen.desktop`. Start at login is that file, not a `config.toml` key, so `lumen set login` skips the config. |
+| `install.rs` | `lumen install` / `uninstall` and start at login. Copies the binary to `~/.local/bin`, writes the helper extension (its files are `include_str!`-ed into the binary), adds it to `org.gnome.shell enabled-extensions` with `gsettings`, adds the Lumen window to the app grid (desktop file and icon), and writes `~/.config/autostart/lumen.desktop`. Start at login is that file, not a `config.toml` key, so `lumen set login` skips the config. |
+| `ui.rs` | `lumen ui`: writes the built-in window script to `~/.cache/lumen/ui.js` and execs `gjs -m` on it, with `LUMEN_BIN` set. Hidden helpers for it: `ui-state` (settings, daemon status, monitors as one line of hand-written JSON) and `thumbnail <video>` (one frame through libmpv's `vo=image`, cached in `~/.cache/lumen/thumbnails/`). |
 | `paths.rs` | XDG paths, and `~` expansion for settings edited by hand. |
+
+`ui/lumen-ui.js` is the Lumen window (GJS and plain GTK 4.10+, no libadwaita,
+so the wallpaper itself never loads GTK). It has its own look: all of it is the
+`CSS` string at the top, scoped to the `lm` window class, dark whatever the
+theme. Library on the left, a fixed-width sidebar with every setting on the
+right. Keep the look plain: neutral greys and one amber accent, no gradients. It is built into the binary (`ui.rs`). Like
+the extension, it decides nothing: it shows `lumen ui-state` (every 2 s) and
+changes things only by running `lumen` commands, one at a time, because each
+`lumen set` rewrites the whole settings file. A new setting needs a row there
+too, and a field in `ui-state`. `ui/lumen.svg` is its icon. `lumen install`
+writes a desktop file named after `ui::APP_ID` and the icon to `~/.local/share`.
 
 `extension/lumen@lumen-wallpaper/` is the helper GNOME Shell extension (GJS,
 GNOME 45+). It watches windows from inside GNOME Shell and reports the apps of
@@ -96,6 +108,18 @@ Don't do that without asking first. If you need to test end to end:
   and GNOME's extension list. Test them with `HOME` set to a scratch folder
   (unset the `XDG_*_HOME` variables) and the fake `gsettings`. `uninstall`
   also sends `stop`, so keep the short test `XDG_RUNTIME_DIR` too.
+- To look at the Lumen window without showing it, run everything inside
+  `dbus-run-session` (so nothing reaches the real GNOME Shell): start
+  `mutter --headless --wayland --no-x11 --wayland-display=<name>
+  --virtual-monitor 1280x860`, then the window with `WAYLAND_DISPLAY=<name>`
+  and `GIO_USE_VFS=local GDK_DEBUG=no-portals GTK_A11Y=none` (without them it
+  waits on services that the private bus can't start). It still takes about
+  25 s to open there. Snapshot it from a throwaway copy of the script: a
+  `Gtk.Snapshot`, `win.snapshot_child()` for each child of the window, then
+  `render_texture` and `save_to_png`. Don't use `gtk4-broadwayd`: with no
+  browser attached its frame clock stops, so the window never updates. A
+  small fake daemon on the test socket that answers `status` covers the
+  running states.
 - Run `lumen stop` and delete the temp folders when you're done.
 
 The window still shows on screen while the test runs, so tell the user
@@ -111,4 +135,5 @@ beforehand.
 - **Dependencies:** keep them few. Read sysfs rather than adding D-Bus crates
   unless there is a strong reason.
 - **Settings:** a new user-facing setting should also get a `lumen set`
-  subcommand (`Setting` enum in `main.rs`) and a line in `show_settings`.
+  subcommand (`Setting` enum in `main.rs`), a line in `show_settings`, and a
+  row in the Lumen window (`ui/lumen-ui.js`, plus its `ui-state` field).
