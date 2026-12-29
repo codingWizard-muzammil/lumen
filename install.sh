@@ -53,7 +53,7 @@ main() {
 
     "$dir/lumen" install
     say ""
-    say "Done. Log out and back in once, then open Lumen from your apps."
+    say "Done. Log out and back in once, then open Lumen from your desktop or your apps."
 }
 
 main "$@"

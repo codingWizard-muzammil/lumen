@@ -134,6 +134,8 @@ folder:
   to `~/.local/lib/lumen`
 - installs the helper extension (it is built into the binary) and turns it on
 - adds Lumen to your apps, which opens the [Lumen window](#the-lumen-window)
+- puts a Lumen icon on your desktop, which opens the same window (if your
+  GNOME shows desktop icons, as Ubuntu does)
 - starts Lumen when you log in
 
 Log out and back in once afterwards, so GNOME Shell loads the extension (and
@@ -143,7 +145,8 @@ computer that has libmpv and run `lumen install` there.
 
 To update, run the install command again (or build the new version and run
 its `lumen install`). It
-keeps your settings, and keeps start at login off if you turned it off.
+keeps your settings, keeps start at login off if you turned it off, and
+doesn't add the desktop icon again if you deleted it.
 `lumen uninstall` stops Lumen and removes what `install` added, but keeps
 your settings in `~/.config/lumen`.
 
@@ -359,6 +362,7 @@ maximized: org.gnome.Terminal (plays behind)
   `~/.local/share/gnome-shell/extensions/`, adds it to GNOME's
   `enabled-extensions` list, and writes `~/.config/autostart/lumen.desktop`,
   which runs `lumen start` at login. It adds the Lumen window to your apps
-  with a desktop file and an icon in `~/.local/share`.
+  with a desktop file and an icon in `~/.local/share`, and the first time it
+  copies that desktop file to your desktop folder, marked as allowed to launch.
 - **Control:** the `lumen` commands talk to the running wallpaper over a Unix
   socket at `$XDG_RUNTIME_DIR/lumen.sock`

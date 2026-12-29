@@ -10,3 +10,4 @@
 - [X] Pause when a window is maximized or fullscreen (needs a small GNOME Shell
   helper extension)
 - [X] The Lumen window: choose a video and change the settings (`lumen ui`)
+- [X] A desktop icon that opens the Lumen window

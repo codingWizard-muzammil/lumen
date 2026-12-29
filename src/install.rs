@@ -1,6 +1,6 @@
 //! Install Lumen for the current user, so it runs without the source folder:
 //! the binary in `~/.local/bin`, the helper extension (built into the binary),
-//! the Lumen window in the app grid, and start at login.
+//! the Lumen window in the app grid and on the desktop, and start at login.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -72,6 +72,15 @@ pub fn install() -> Result<()> {
         println!("added Lumen to your apps (it opens the Lumen window)");
     }
 
+    // The first time only, so an update doesn't bring back a deleted icon.
+    if first_time {
+        match add_desktop_icon() {
+            Ok(true) => println!("added a Lumen icon to your desktop"),
+            Ok(false) => {}
+            Err(e) => println!("  could not add a desktop icon ({e:#})"),
+        }
+    }
+
     // Turn start at login on the first time only, so an update keeps `off`.
     if first_time {
         set_login(true)?;
@@ -114,6 +123,12 @@ pub fn uninstall() -> Result<()> {
         println!("removed Lumen from your apps");
     }
     let _ = fs::remove_file(paths::app_icon_file(ui::APP_ID)?);
+    if let Some(icon) = paths::desktop_icon_file(ui::APP_ID)
+        && icon.exists()
+    {
+        fs::remove_file(&icon).with_context(|| format!("cannot remove {}", icon.display()))?;
+        println!("removed the desktop icon");
+    }
 
     let bin = installed_binary()?;
     if bin.exists() {
@@ -294,6 +309,29 @@ fn write_app_entry(bin: &Path) -> Result<bool> {
     let icon = write_if_changed(&paths::app_icon_file(ui::APP_ID)?, ICON)?;
     let entry = write_if_changed(&paths::app_entry_file(ui::APP_ID)?, &entry)?;
     Ok(icon || entry)
+}
+
+/// Copy the app grid's desktop file to the desktop, allowed to launch. Says
+/// whether there is a desktop folder to put it in.
+fn add_desktop_icon() -> Result<bool> {
+    let Some(icon) = paths::desktop_icon_file(ui::APP_ID) else {
+        return Ok(false);
+    };
+    fs::copy(paths::app_entry_file(ui::APP_ID)?, &icon)
+        .with_context(|| format!("cannot write {}", icon.display()))?;
+    // What "Allow Launching" does. The mode goes last: that change makes the
+    // desktop read the file again.
+    let trusted = Command::new("gio")
+        .arg("set")
+        .arg(&icon)
+        .args(["metadata::trusted", "true"])
+        .status()
+        .is_ok_and(|s| s.success());
+    fs::set_permissions(&icon, fs::Permissions::from_mode(0o755))?;
+    if !trusted {
+        println!("  right-click the desktop icon and choose Allow Launching to use it");
+    }
+    Ok(true)
 }
 
 /// Write `text` to `path`, creating its folder, unless it is there already.

@@ -81,6 +81,18 @@ pub fn app_entry_file(app_id: &str) -> Result<PathBuf> {
         .join(format!("{app_id}.desktop")))
 }
 
+/// `~/Desktop/<app id>.desktop`, or wherever the desktop folder is in the
+/// user's language. `None` if there isn't one.
+pub fn desktop_icon_file(app_id: &str) -> Option<PathBuf> {
+    let out = std::process::Command::new("xdg-user-dir")
+        .arg("DESKTOP")
+        .output()
+        .ok()?;
+    let dir = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim_end());
+    // A desktop folder that is turned off is set to the home folder.
+    (dir.is_dir() && dir != home().ok()?).then(|| dir.join(format!("{app_id}.desktop")))
+}
+
 /// `~/.local/share/icons/hicolor/scalable/apps/<app id>.svg`
 pub fn app_icon_file(app_id: &str) -> Result<PathBuf> {
     Ok(xdg("XDG_DATA_HOME", ".local/share")?

@@ -60,7 +60,7 @@ enum Cmd {
     /// Print the settings file's path (creates it if missing)
     Config,
     /// Install Lumen for this user: the `lumen` command in ~/.local/bin, the
-    /// helper extension, and start at login
+    /// helper extension, the app and desktop icons, and start at login
     Install,
     /// Remove what `install` added (keeps your settings)
     Uninstall,
