@@ -18,7 +18,12 @@ cargo fmt && cargo clippy --all-targets
 `scripts/package.sh` makes the release download,
 `dist/lumen-<version>-<arch>-linux.tar.gz`: the binary plus libmpv and the
 libraries it needs in `lib/`, minus the ones every GNOME desktop has (the
-`system_libs` list). It needs `patchelf`. It sets each file's RUNPATH so the
+`system_libs` list). It needs `docker` and `patchelf`. libmpv and FFmpeg are
+our own small build (`scripts/libmpv.Dockerfile`, the first run takes a few
+minutes), because Ubuntu's made the download 87 MB. That build has every
+decoder, but only the encoder, filters and outputs Lumen uses: if the code
+starts using another mpv option, output or filter, turn it on there, and test
+the packaged binary, not only `target/release/lumen`. It sets each file's RUNPATH so the
 binary finds `lib/` beside it or `../lib/lumen`, which is where `lumen install`
 copies them (`paths::lib_dir`). Build it on Ubuntu 24.04: the download needs at
 least the glibc it was built with. `install.sh` (at the top of the repo) is

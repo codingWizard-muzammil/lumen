@@ -10,21 +10,28 @@
 # GLib). Each file finds its libraries next to it, and the binary also looks
 # in ../lib/lumen, where `lumen install` copies them.
 #
-# Needs patchelf. The download needs at least the glibc of the system it was
-# built on, so build it on the oldest system you want to support.
+# libmpv and FFmpeg are small builds of our own (scripts/libmpv.Dockerfile),
+# because the system's need 200 MB of libraries Lumen never uses.
+#
+# Needs docker and patchelf. The download needs at least the glibc of the system
+# it was built on, so build it on the oldest system you want to support.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-command -v patchelf >/dev/null || {
-    echo "patchelf is missing (sudo apt install patchelf)" >&2
-    exit 1
-}
+for tool in docker patchelf; do
+    command -v "$tool" >/dev/null || {
+        echo "$tool is missing (sudo apt install docker.io docker-buildx patchelf)" >&2
+        exit 1
+    }
+done
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 name="lumen-$version-$(uname -m)-linux"
 out="dist/$name"
 
 cargo build --release --locked
+rm -rf target/libmpv
+docker build -f scripts/libmpv.Dockerfile --output target/libmpv scripts
 rm -rf "$out" "dist/$name.tar.gz"
 mkdir -p "$out/lib"
 cp target/release/lumen "$out/"
@@ -54,11 +61,11 @@ system_libs=(
 )
 system_re="^($(IFS='|'; echo "${system_libs[*]}"))$"
 
-# Where this machine finds each library.
+# Where each library is: our own builds first, then this machine's.
 declare -A where
 while read -r so _ path _; do
     [[ $path == /* ]] && where[$so]=$path
-done < <(ldd target/release/lumen)
+done < <(LD_LIBRARY_PATH=$PWD/target/libmpv ldd target/release/lumen)
 
 # Walk the libraries each file needs, but not into the system's own.
 declare -A seen
@@ -82,13 +89,19 @@ done
 patchelf --set-rpath '$ORIGIN/lib:$ORIGIN/../lib/lumen' "$out/lumen"
 
 # The bundled libraries are other people's work, much of it under the GPL:
-# say which packages they came from, so their source can be found.
+# say where they came from, so their source can be found.
 if command -v dpkg-query >/dev/null; then
     {
-        echo "The libraries in this folder come from these $(. /etc/os-release && echo "$PRETTY_NAME") packages."
+        echo "libmpv, libplacebo, libav*, libsw* are built from these sources, with the"
+        echo "options in https://github.com/codingWizard-muzammil/lumen/blob/master/scripts/libmpv.Dockerfile"
+        echo
+        sed -n 's/^ADD \(.*\) .*/\1/p' scripts/libmpv.Dockerfile
+        echo
+        echo "The other libraries come from these $(. /etc/os-release && echo "$PRETTY_NAME") packages."
         echo "Their source code is in the same packages' sources (apt source <package>)."
         echo
         for so in $(ls "$out/lib" | grep '\.so'); do
+            [[ ${where[$so]} == "$PWD"/* ]] && continue
             dpkg-query -S "${where[$so]}" 2>/dev/null ||
                 dpkg-query -S "$(readlink -f "${where[$so]}")" 2>/dev/null || true
         done | cut -d: -f1 | sort -u |

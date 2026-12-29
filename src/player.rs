@@ -67,8 +67,8 @@ fn create(wid: u32) -> Result<Mpv> {
         // Wallpaper behaviour: loop forever.
         init.set_option("loop-file", "inf")?;
 
-        // No UI, no input handling, never hide the desktop cursor.
-        init.set_option("osc", "no")?;
+        // No UI, no input handling, never hide the desktop cursor. libmpv has
+        // `osc` off already, and the release's libmpv has no such option.
         init.set_option("osd-level", "0")?;
         init.set_option("input-default-bindings", "no")?;
         init.set_option("input-vo-keyboard", "no")?;

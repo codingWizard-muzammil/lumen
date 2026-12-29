@@ -43,6 +43,24 @@ used 15–17 % and the laptop drew 13.2–13.6 W.
   whole time. Lumen needs a small helper extension for it (see
   [Pause when hidden](#pause-when-hidden)).
 
+### The small download
+
+The download brings its own small build of mpv, with only the parts Lumen
+uses. Compared with running Lumen on Ubuntu's mpv:
+
+|                                       | **Small mpv** | Ubuntu's mpv | Difference       |
+| ------------------------------------- | ------------- | ------------ | ---------------- |
+| Download                              | **9.9 MB**    | 87 MB        | about 9× smaller |
+| Installed size                        | **23 MB**     | about 200 MB | about 9× smaller |
+| Startup (launch until the video plays) | **216 ms**   | 383 ms       | 44 % faster      |
+| Memory (PSS)                          | **90 MB**     | 112 MB       | 19 % less        |
+| App CPU while playing                 | 5.9–7.3 %     | 5.8–8.0 %    | about the same   |
+
+These are the middle of 3 alternating runs (the range for CPU) on the laptop
+below, plugged in, with a 1080p, 30 fps H.264 video. They ran on a headless
+GNOME display, so don't compare them with the Hidamari table, which was
+measured on a real desktop with Ubuntu's mpv.
+
 ### Test setup
 
 - **Laptop:** Intel Core i5-8250U, Intel UHD Graphics 620, 15 GB RAM, on battery
