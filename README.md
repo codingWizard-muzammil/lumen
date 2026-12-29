@@ -116,19 +116,22 @@ are maximized right now.
 Lumen compared with [Hidamari](https://github.com/jeffshee/hidamari) 3.7
 (Flatpak), playing the same video on the same laptop:
 
-|                               | **Lumen**       | Hidamari  | Difference       |
-| ----------------------------- | --------------- | --------- | ---------------- |
-| Startup                       | **0.29–0.40 s** | 5.5–5.8 s | about 16× faster |
-| Memory (PSS)                  | **89 MB**       | 255 MB    | about 3× less    |
-| App CPU while playing         | 6.5–6.9 %       | 6.2 %     | about the same   |
-| GNOME Shell CPU while playing | about 50 %      | 48–63 %   | about the same   |
-| Battery draw                  | 16.2–18.6 W     | 16.5–20.9 W | within noise   |
+|                               | **Lumen**        | Hidamari     | Difference        |
+| ----------------------------- | ---------------------- | ------------ | ----------------- |
+| Download                      | **9.9 MB**       | 34.2 MB      | about 3× smaller |
+| Installed size                | **23 MB**        | 86 MB        | about 4× smaller |
+| Startup                       | **0.29–0.40 s** | 5.5–5.8 s   | about 16× faster |
+| Memory (PSS)                  | **89 MB**        | 255 MB       | about 3× less    |
+| App CPU while playing         | 6.5–6.9 %             | 6.2 %        | about the same    |
+| GNOME Shell CPU while playing | about 50 %             | 48–63 %     | about the same    |
+| Battery draw                  | 16.2–18.6 W           | 16.5–20.9 W | within noise      |
 
 CPU is percent of one core. With no wallpaper, GNOME Shell used 15–17 % and the
 laptop drew 13.2–13.6 W. Measured on an Intel Core i5-8250U (UHD Graphics 620)
 with Ubuntu 24.04, GNOME 46 on Wayland, Ubuntu's mpv 0.37 and a 1080p, 30 fps
 H.264 video, with pausing turned off. The download now uses a smaller mpv build
-of our own.
+of our own. Hidamari's sizes don't count the GNOME runtime that Flatpak also
+installs for it.
 
 ## How it works
 
